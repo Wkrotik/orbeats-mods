@@ -15,9 +15,9 @@ NEEDS = "0.10.0"  # The first OrBeats that understands sdk/orbeats_mod.h.
 def build(folder, about, out, work):
     source, obj, elf = folder / "mod.c", f"{folder.name}.o", f"{folder.name}.elf"  # Relative names: some of them end up in the file.
     subprocess.run(["clang", "--target=x86_64-pc-freebsd12-elf", "-mstackrealign", "-fPIC", "-funwind-tables", "-O2", "-std=gnu11", "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden",
-                    "-isysroot", SDK, "-isystem", SDK / "include", "-I", ROOT / "sdk", "-ffile-prefix-map=" + str(ROOT) + "=.", f'-DMOD_ID="{folder.name}"', f'-DMOD_VERSION="{about["version"]}"', "-c", source, "-o", obj], check=True, cwd=work)
+                    "-isysroot", SDK, "-isystem", SDK / "include", "-I", ROOT / "sdk", "-Wno-missing-braces", "-Wno-missing-field-initializers", "-ffile-prefix-map=" + str(ROOT) + "=.", f'-DMOD_ID="{folder.name}"', f'-DMOD_VERSION="{about["version"]}"', "-c", source, "-o", obj], check=True, cwd=work)
     subprocess.run(["ld.lld", "-m", "elf_x86_64", "-pie", "-e", "_init", "--script", ROOT / "sdk/link.x", "--eh-frame-hdr", f"-L{SDK}/lib", SDK / "lib/crtprx.o", obj,
-                    "-lSceLibcInternal", "-lkernel", "-o", elf], check=True, cwd=work)
+                    *("-l" + name for name in about.get("libraries", [])), "-lSceLibcInternal", "-lkernel", "-o", elf], check=True, cwd=work)
     subprocess.run([SDK / "bin/linux/create-fself", f"-in={elf}", f"-out={folder.name}.oelf", f"--lib={out.name}", "--paid", "0x3800000000000011"], check=True, stdout=subprocess.DEVNULL, cwd=work,
                    env={**os.environ, "OO_PS4_TOOLCHAIN": str(SDK), "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"})
 
@@ -41,7 +41,7 @@ def main(check):
                 sys.exit(f"{folder.name}: the code has changed since {about['version']}. Raise the version in mod.json.")
             picture = f"pictures/{folder.name}.png"
             assert (ROOT / picture).exists(), f"{picture} is missing"
-            rows.append({"id": folder.name, **about, "game": "CUSA12878 2.04", "orbeats": about.get("orbeats", NEEDS), "file": f"dist/{out.name}", "bytes": len(data),
+            rows.append({"id": folder.name, **{k: v for k, v in about.items() if k != "libraries"}, "game": "CUSA12878 2.04", "orbeats": about.get("orbeats", NEEDS), "file": f"dist/{out.name}", "bytes": len(data),
                          "sha256": hashlib.sha256(data).hexdigest(), "picture": picture})
     text = json.dumps({"schema": 1, "mods": rows}, indent=2, ensure_ascii=False) + "\n"
     index = ROOT / "index.json"

@@ -1,0 +1,9 @@
+{
+  "name": "Menu Extras",
+  "author": "OrBeats",
+  "version": "1.0.0",
+  "description": "Skips the health warning when Beat Saber starts, and hides the advertisement for music packs in the main menu. Each has its own switch on the Mods page.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Wkrotik/Orbeats",
+  "orbeats": "0.11.0"
+}

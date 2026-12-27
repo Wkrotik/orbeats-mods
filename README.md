@@ -5,9 +5,20 @@ the PS4 and starts them with the game. Their options are on the **Mods** page le
 
 | Mod | What it does | Based on |
 |---|---|---|
-| Performance | Resolution, reflections, anti-aliasing, glow and smoke, and the frame rate of every song in the log | – |
-| Tweaks | Leaves out debris, burn marks, sparks, explosions, score numbers, saber clashes and beat lines | [Tweaks55](https://github.com/kinsi55/BeatSaber_Tweaks55) by Kinsi (MIT) |
-| Jump Distance | How early notes come, by reaction time or distance | [JDFixer for Quest](https://github.com/Metalit/QuestJDFixer) by Metalit (GPL-3.0) |
+| Bail Out | Keep playing when your energy runs out. The song still counts as failed at the end, so no score is saved that you did not earn. | The idea of [BailOutMode](https://github.com/Zingabopp/BailOutMode) |
+| Chroma | Shows the own colours that maps give to notes, walls and lights. Maps that ask for it can be played without it, too. | [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) by Mateusz Dera (GPL-3.0), see [map-mods](map-mods/README.md) |
+| Counters | Shows more below your score in a song: misses, the average points of your cuts for each hand, and the exact percentage. | The idea of [CountersPlus](https://github.com/NuggoDEV/CountersPlus) |
+| Intro Skip | Pull a trigger during a long intro to jump to two seconds before the first note. After the last note it jumps to the end of the song. | The idea of [Intro-Skip](https://github.com/Loloppe/Intro-Skip) |
+| Jump Distance | Choose how early notes jump towards you, by reaction time or by distance, instead of what each map asks for. Off until you choose one on the Mods page in Beat Saber. | [JDFixer for Quest](https://github.com/Metalit/QuestJDFixer) by Metalit (GPL-3.0) |
+| Leaderboards | Shows the world's scores next to your songs, from ScoreSaber or BeatLeader: page by page, with accuracy and pp, and where your own best score would stand. It only reads: scores can't be sent from a PS4. | – |
+| Mapping Extensions | Plays maps with notes and walls outside the usual lanes, and in between them. Experimental. | [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) by Mateusz Dera (GPL-3.0), see [map-mods](map-mods/README.md) |
+| Menu Extras | Skips the health warning when Beat Saber starts, and hides the advertisement for music packs in the main menu. Each has its own switch on the Mods page. | – |
+| Noodle Extensions | Plays maps whose notes and walls fly, turn and move in their own ways. Experimental: very large maps can run slowly or stop the game. | [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) by Mateusz Dera (GPL-3.0), see [map-mods](map-mods/README.md) |
+| Performance | Trade picture quality for a steadier frame rate: resolution, reflections, anti-aliasing, glow and smoke, each on its own. It also writes the frame rate of every song to OrBeats' log. | – |
+| Replays | Records every song you finish. A Replay button next to Play shows it again, through your eyes or from outside. | By HyperNfs |
+| Saber Offset | Moves and turns the sabers in your hands, so that they fit how you hold your PS Move. Change it on the Mods page in Beat Saber and see it at once: the pointer in the menu moves along. | The idea of [EasyOffset](https://github.com/Reezonate/EasyOffset) |
+| TV Camera | Gives the TV a view of its own: smooth first person, third person, or your own camera files from Camera2 for PC. Choose one on the Mods page in Beat Saber. | [Camera2](https://github.com/kinsi55/CS_BeatSaber_Camera2) by Kinsi (MIT), ported by HyperNfs |
+| Tweaks | Turn off what gets in the way while you play: note debris, burn marks on the floor, sparks, bomb explosions, score numbers, saber clashes and beat lines. Debris and burn marks are off at first. | [Tweaks55](https://github.com/kinsi55/BeatSaber_Tweaks55) by Kinsi (MIT) |
 
 Mods for PC and Quest don't run on the PS4. Each one here was written again for it.
 
@@ -23,8 +34,9 @@ python3 test.py    # runs the finished mods in the finished OrBeats plugin on th
 
 - The names of the game's classes, methods and fields are the same as on PC. A hook gets the arguments of the game's method, then `method`.
 - Never do anything outside `start()` and hooks. Return false from `start()` when something is missing.
-- A mod must not change scores or charts, contain files of the game, or go online.
+- A mod must not contain files of the game or change charts. If a mod makes a song easier or replays it, the game must be told that the result does not count.
+- A mod may only go online for what it is for, and has to say so in its description.
 - Every change needs a new version in `mod.json`: the files of a version never change.
 - Use only code whose licence allows it, and name where it comes from in `origin`.
 
-OrBeats checks every download against the SHA-256 in `index.json`. The code here is GPL-3.0-only; `mods/tweaks/LICENSE.tweaks55` has the licence of Tweaks55.
+OrBeats checks every download against the SHA-256 in `index.json`. The code here is GPL-3.0-only; Licences of other projects are next to the code that comes from them.

@@ -1,0 +1,9 @@
+{
+  "name": "Saber Offset",
+  "author": "OrBeats, after EasyOffset by Reezonate",
+  "version": "1.0.0",
+  "description": "Moves and turns the sabers in your hands, so that they fit how you hold your PS Move. Change it on the Mods page in Beat Saber and see it at once: the pointer in the menu moves along.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Reezonate/EasyOffset",
+  "orbeats": "0.10.0"
+}

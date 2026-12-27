@@ -1,0 +1,15 @@
+{
+  "name": "Leaderboards",
+  "author": "OrBeats",
+  "version": "1.0.0",
+  "description": "Shows the world's scores next to your songs, from ScoreSaber or BeatLeader: page by page, with accuracy and pp, and where your own best score would stand. It only reads: scores can't be sent from a PS4.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Wkrotik/Orbeats",
+  "orbeats": "0.11.0",
+  "libraries": [
+    "SceNet",
+    "SceSsl",
+    "SceHttp",
+    "SceSysmodule"
+  ]
+}

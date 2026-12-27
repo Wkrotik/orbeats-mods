@@ -1,0 +1,9 @@
+{
+  "name": "Intro Skip",
+  "author": "OrBeats, after Intro Skip by Loloppe",
+  "version": "1.0.0",
+  "description": "Pull a trigger during a long intro to jump to two seconds before the first note. After the last note it jumps to the end of the song.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Loloppe/Intro-Skip",
+  "orbeats": "0.10.0"
+}
