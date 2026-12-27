@@ -3,11 +3,13 @@
 // headset itself is never moved. The game is told that the result does not count, so nothing is saved or uploaded.
 // By HyperNfs. It was a part of OrBeats until 0.10.
 // SPDX-License-Identifier: GPL-3.0-only
-#include "orbeats_helpers.h"
+#define ORB_UNLOADED() film_unload()
+#include "film.h"
 #include "replay.h"
 
 #define FOLDER ORB_HOME "/replays"
 ORB_CHOICE(view, "Watch replays in", 0, "First person", "Third person")
+ORB_SWITCH(video, "Save replays to the Capture Gallery (experimental)", false)
 
 // shortcut: 131072 frames, 18 minutes at 120 a second, the rest of a longer song is not recorded; raise when someone plays one
 enum { MAX_FRAMES = 1 << 17, BUFFER = (MAX_FRAMES * sizeof(struct frame) + 0x3FFF) & ~0x3FFF, LAYER_AVATAR = 10, CUBE = 3 };
@@ -92,6 +94,7 @@ static uint32_t g_at;
 static char g_name[128];
 static int g_mode;
 static bool g_wanted;               // the Replay button was pressed
+static bool g_filmed;               // this replay is saved as a video. A restart makes a new one
 static void *g_clock, *g_manager, *g_transforms;
 static void *g_ghost[2];            // the head in third person
 static int g_frame, g_tries;               // frames left to make it in
@@ -177,14 +180,15 @@ static bool buffer(void) {
 static bool load(void) {
     char path[192];
     path_of(path, sizeof(path), g_name);
-    if (!buffer() || !read_info(g_name, &g_info) || g_info.frames > MAX_FRAMES) { bs_log("%s: cannot be read", path); return false; }
+    if (!buffer()) return false;
     int fd = sceKernelOpen(path, 0, 0);
     if (fd < 0) return false;
-    size_t size = g_info.frames * sizeof(struct frame);
-    struct replay again;
-    bool ok = transfer(read_step, fd, &again, sizeof(again)) && transfer(read_step, fd, g_frames, size);
+    bool ok = transfer(read_step, fd, &g_info, sizeof(g_info)) && g_info.frames <= MAX_FRAMES;
+    size_t size = ok ? g_info.frames * sizeof(struct frame) : 0;
+    char extra;
+    ok = ok && transfer(read_step, fd, g_frames, size) && sceKernelRead(fd, &extra, 1) == 0;
     sceKernelClose(fd);
-    const char *why = ok ? replay_wrong(&g_info, g_frames, sizeof(g_info) + size) : "cut off";
+    const char *why = ok ? replay_wrong(&g_info, g_frames, sizeof(g_info) + size) : "wrong size";
     if (why) { bs_log("%s: %s", path, why); return false; }
     return true;
 }
@@ -213,13 +217,18 @@ static bool make_button(void *view, void *practice) {
     static uint32_t button_handle, view_handle;
     if (bs_alive(g_button)) CALL(remove, void, (void *), go_of(g_button));
     void *go = CALL(clone, void *, (void *, void *, bool), go_of(practice), CALL(tr_parent, void *, (void *), tr_of(practice)), false);
-    void *tr = CALL(go_tr, void *, (void *), go), *text = first(tr, k_tmp), *old = first(tr, k_localized);
+    if (!bs_alive(go)) return false;
+    void *tr = CALL(go_tr, void *, (void *), go);
+    if (!bs_alive(tr)) { CALL(remove, void, (void *), go); return false; }
+    void *text = first(tr, k_tmp), *old = first(tr, k_localized);
     if (old) CALL(remove, void, (void *), old);  // it would write Practice again
     if (text) CALL(text, void, (void *, void *), text, il2cpp_string_new("REPLAY"));
     int n;
     void *layout = children(tr, k_layout, &n);
     for (int i = 0; i < n; i++) CALL(min_width, void, (void *, float), ITEM(layout, i), 16);  // three have to fit
-    keep(&g_button, &button_handle, first(tr, k_button));
+    void *button = first(tr, k_button);
+    if (!bs_alive(button)) { CALL(remove, void, (void *), go); return false; }
+    keep(&g_button, &button_handle, button);
     keep(&g_view, &view_handle, view);
     bs_log("button made");
     return g_button != NULL;
@@ -242,7 +251,7 @@ static void hk_click(void *self, void *event, const BsMethod *method) {
         if (self == play || self == BS_FIELD(void *, g_view, f_practice)) g_wanted = false;
         if (self == g_button) {
             o_click(self, event, method);
-            g_wanted = name_of(g_name, sizeof(g_name), &BS_FIELD(char, g_view, f_view_key)) && load();
+            g_wanted = bs_alive(play) && bs_alive(g_view) && name_of(g_name, sizeof(g_name), &BS_FIELD(char, g_view, f_view_key)) && load();
             bs_log("replay of %s: %s", g_name, g_wanted ? "starting" : "not possible");
             if (g_wanted) CALL(press, void, (void *), play);
             return;
@@ -255,8 +264,11 @@ static void hk_click(void *self, void *event, const BsMethod *method) {
 
 static void *copy_of(void *obj) {
     BsClass *k = BS_FIELD(void *, obj, 0);
+    int size = il2cpp_class_instance_size(k);
+    if (size < 16) return NULL;
     void *copy = il2cpp_object_new(k);
-    memcpy((char *)copy + 16, (char *)obj + 16, il2cpp_class_instance_size(k) - 16);  // both kinds hold only plain values
+    if (!copy) return NULL;
+    memcpy((char *)copy + 16, (char *)obj + 16, size - 16);  // both kinds hold only plain values
     return copy;
 }
 
@@ -272,15 +284,25 @@ static void hk_setup(void *self, void *settings, void *back, bool paused, const 
     g_at = 0;
     g_manager = NULL;
     g_mode = play ? PLAY : usable && buffer() ? RECORD : IDLE;
+    film_end(false);  // The last level did not end the usual way.
+    g_filmed = false;
     if (play) {
         modifiers = copy_of(modifiers);
+        void *copy = copy_of(settings);
+        if (!modifiers || !copy) {
+            bs_log("no memory for replay settings; starting a normal level");
+            g_mode = IDLE;
+            o_setup(self, settings, back, paused, method);
+            return;
+        }
+        settings = copy;
         memcpy(&BS_FIELD(uint8_t, modifiers, f_mod_first), g_info.modifiers, sizeof(g_info.modifiers));
         BS_SET(self, f_modifiers, modifiers);
-        settings = copy_of(settings);
 #define X(id, type) BS_FIELD(type, settings, f_##id) = g_info.id;
         SETTINGS(X)
 #undef X
         BS_FIELD(bool, settings, f_auto_restart) = false;  // a failed replay would start over for ever
+        if ((g_filmed = orb_on(&video))) film_open();
     } else if (g_mode == RECORD) {
         strcpy(g_name, name);
         g_info = (struct replay){ .frames = 0 };
@@ -298,6 +320,7 @@ static void hk_finish(void *self, void *setup, void *results, const BsMethod *me
     int mode = g_mode;
     bool restart = results && BS_FIELD(int, results, f_end_action) == 2;
     int state = results ? BS_FIELD(int, results, f_end_state) : 0;  // 0 left early, 1 cleared, 2 failed
+    if (mode == PLAY) film_end(!restart);  // Leaving early keeps what was seen so far.
     if (!restart) g_mode = IDLE;
     g_manager = NULL;
     if (mode == PLAY && results) BS_FIELD(bool, results, f_invalid) = true;
@@ -347,7 +370,16 @@ static void begin(void *manager) {
     g_transforms = first(manager, k_transforms);
     g_ghost[0] = g_ghost[1] = NULL;
     g_tries = g_mode == PLAY && view.now ? 600 : 0;
-    if (!g_transforms) { bs_log("NOT FOUND: the player in this level"); g_mode = IDLE; return; }
+    if (!g_transforms) {
+        bs_log("NOT FOUND: the player in this level");
+        if (g_mode == RECORD) g_mode = IDLE;  // Keep PLAY so the result is still invalidated.
+        film_end(false);
+        return;
+    }
+    if (g_mode == PLAY && g_filmed) {
+        if (g_film_stop) film_open();  // Restarted: there was no setup, and the recorder was closed.
+        film_go();
+    }
     if (!g_tries) return;
     // Over the right shoulder, turned 15 degrees to the left. This object holds the headset camera and both hands.
     static const float turn[4] = { 0, -0.130526f, 0, 0.991445f };
@@ -362,7 +394,7 @@ static void begin(void *manager) {
 static void record(void *const saber[2]) {
     uint32_t n = g_info.frames;
     float t = BS_FIELD(float, g_clock, f_time);
-    if (BS_FIELD(int, g_clock, f_state) || n == MAX_FRAMES || (n && !(t > g_frames[n - 1].t))) return;  // paused or not started
+    if (BS_FIELD(int, g_clock, f_state) || !(fabsf(t) < 1e5f) || n >= MAX_FRAMES || (n && !(t > g_frames[n - 1].t))) return;  // paused or not started
     struct frame *f = &g_frames[n];
     f->t = t;
     for (int i = 0; i < 2; i++) {
@@ -404,7 +436,7 @@ static void hk_sabers(void *self, const BsMethod *method) {
     void *saber[2] = { BS_FIELD(void *, self, f_left), BS_FIELD(void *, self, f_right) };
     if (g_mode != IDLE && bs_alive(g_clock) && bs_alive(saber[0]) && bs_alive(saber[1])) {
         if (self != g_manager) begin(self);
-        if (g_mode == PLAY) play(saber);
+        if (g_mode == PLAY && g_transforms) play(saber);
         if (g_mode == RECORD) record(saber);
     }
     o_sabers(self, method);
@@ -433,4 +465,4 @@ static bool start(void) {
         && bs_hook("UnityEngine.UI.Button", "OnPointerClick", 1, (void *)hk_click, (void **)&o_click)
         && bs_hook("StandardLevelDetailView", "RefreshContent", 0, (void *)hk_refresh, (void **)&o_refresh);
 }
-ORB_MOD("Replays", start, &view)
+ORB_MOD("Replays", start, &view, &video)

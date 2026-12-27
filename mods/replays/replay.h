@@ -44,7 +44,10 @@ static const char *replay_wrong(const struct replay *r, const struct frame *f, s
     if (size < sizeof(*r) || memcmp(r->mark, "BSR1", 4)) return "not a replay of this version";
     if (r->frames < 2 || (size - sizeof(*r)) / sizeof(*f) != r->frames || (size - sizeof(*r)) % sizeof(*f)) return "cut off";
     // The game gets these as they are: energy type, obstacles and song speed are lists of a few choices, the rest are switches.
-    for (int i = 0; i < 28; i++) if (r->modifiers[i] > (i == 8 ? 2 : i == 20 ? 3 : 1)) return "a wrong modifier";
+    // Each of the three has four bytes, of which only the first one is used.
+    static const uint8_t max[] = { 1,0,0,0, 1,1,1,1, 2,0,0,0, 1,1,1,1, 1,1,1,1, 3,0,0,0, 1,1,1,1 };
+    _Static_assert(sizeof(max) == sizeof(r->modifiers), "one limit per modifier byte");
+    for (size_t i = 0; i < sizeof(max); i++) if (r->modifiers[i] > max[i]) return "a wrong modifier";
     if (!(fabsf(r->height) < 10) || !(fabsf(r->jump_duration) < 100) || !(fabsf(r->jump_offset) < 100) || r->jump_type < 0 || r->jump_type > 1 || r->left_handed > 1 || r->auto_height > 1) return "a wrong setting";
     for (uint32_t i = 0; i < r->frames; i++) {
         const float *v = &f[i].t;

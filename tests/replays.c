@@ -30,6 +30,12 @@ int main(void) {
         file.r.modifiers[(int[]){ 0, 8, 20 }[i]] = 1;
         assert(!replay_wrong(&file.r, file.f, size));
     }
+    for (int i = 0; i < 28; i++) {  // The three choices are numbers of four bytes: 256 is none of them.
+        const bool upper = (i > 0 && i < 4) || (i > 8 && i < 12) || (i > 20 && i < 24);
+        file.r.modifiers[i] = 1;
+        assert(!replay_wrong(&file.r, file.f, size) == !upper);
+        file.r.modifiers[i] = 0;
+    }
     file.r.height = NAN;
     assert(replay_wrong(&file.r, file.f, size));
     file.r.height = 1.7f;

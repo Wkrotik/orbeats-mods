@@ -16,12 +16,21 @@ the PS4 and starts them with the game. Their options are on the **Mods** page le
 | Menu Extras | Skips the health warning when Beat Saber starts, and hides the advertisement for music packs in the main menu. Each has its own switch on the Mods page. | – |
 | Noodle Extensions | Plays maps whose notes and walls fly, turn and move in their own ways. Experimental: very large maps can run slowly or stop the game. | [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) by Mateusz Dera (GPL-3.0), see [map-mods](map-mods/README.md) |
 | Performance | Trade picture quality for a steadier frame rate: resolution, reflections, anti-aliasing, glow and smoke, each on its own. It also writes the frame rate of every song to OrBeats' log. | – |
-| Replays | Records every song you finish. A Replay button next to Play shows it again, through your eyes or from outside. | By HyperNfs |
+| Replays | Records every song you finish. A Replay button next to Play shows it again, through your eyes or from outside. Optional Capture Gallery video is experimental. | By HyperNfs |
 | Saber Offset | Moves and turns the sabers in your hands, so that they fit how you hold your PS Move. Change it on the Mods page in Beat Saber and see it at once: the pointer in the menu moves along. | The idea of [EasyOffset](https://github.com/Reezonate/EasyOffset) |
 | TV Camera | Gives the TV a view of its own: smooth first person, third person, or your own camera files from Camera2 for PC. Choose separate views for the menu and songs. The settings no longer show a preview. | [Camera2](https://github.com/kinsi55/CS_BeatSaber_Camera2) by Kinsi (MIT), ported by HyperNfs |
 | Tweaks | Turn off what gets in the way while you play: note debris, burn marks on the floor, sparks, bomb explosions, score numbers, saber clashes and beat lines. Debris and burn marks are off at first. | [Tweaks55](https://github.com/kinsi55/BeatSaber_Tweaks55) by Kinsi (MIT) |
 
 Mods for PC and Quest don't run on the PS4. Each one here was written again for it.
+
+## Replay video (experimental)
+
+Turn on **Save replays to the Capture Gallery** under **Mods → Replays**, then press **Replay** next to Play. The mod asks the PS4 to record the TV view
+while you watch, not while you play. Leaving early keeps the part you watched; restarting discards that take. Wait for the export to finish before starting another replay.
+
+Video is off by default. The PS4 recorder and gallery APIs are undocumented and have only been tested with stand-ins on a PC. If the system refuses a call,
+look for `video:` in `/data/orbeats/logs/game.txt`. If the recorder fails to close, restart the game before trying again.
+Video export is separate from the regular replay files in `/data/orbeats/replays`.
 
 ## Developer Tools (debug only)
 
