@@ -16,8 +16,10 @@ static int64_t sceKernelWrite(int f, const void *p, size_t n) {
 }
 // Every piece ends at memory that can't be read, so one byte too far is noticed.
 static long mapped;
+static bool refuse_map;
 static int sceKernelMmap(void *a, size_t n, int p, int f, int d, int64_t o, void **out) {
     (void)a, (void)p, (void)f, (void)d, (void)o;
+    if (refuse_map) { *out = NULL; return -1; }
     char *at = mmap(NULL, n + 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     assert(at != MAP_FAILED && !mprotect(at + n, 4096, PROT_NONE));
     return *out = at, mapped += (long)n, 0;
@@ -138,6 +140,52 @@ static void test_names(void) {
     broken = "", assert(mods_verify());
 }
 
+static void test_pressure(void) {
+    long before = mapped;
+    static struct tk_event events[65537];
+    for (unsigned i = 0; i < 65537; i++) events[i] = (struct tk_event){ .beat = (65536 - i) / 4, .anim = i };
+    refuse_map = true;
+    assert(!tk_order(events, 65537));
+    refuse_map = false;
+    assert(tk_order(events, 65537));
+    for (unsigned i = 1; i < 65537; i++) {
+        assert(events[i - 1].beat <= events[i].beat);
+        if (events[i - 1].beat == events[i].beat) assert(events[i - 1].anim < events[i].anim);
+    }
+    refuse_map = true;
+    assert(tk_order(events, 65537));  // Sorted maps need no scratch memory.
+    refuse_map = false;
+    nx_free_load();
+    g_nx_chroma = true;
+    refuse_map = true;
+    assert(!nx_parse_item("{}", false, NX_K_NOTE));
+    assert(!nx_parse_array("[null]", false, NX_K_NOTE, NULL));
+    const char *colored = "{\"customData\":{\"color\":[1,0,0]}}";
+    assert(!nx_parse_item(colored, false, NX_K_NOTE));
+    assert(!g_nx.ncd && !g_nx.capcd && !g_nx.cap[NX_K_NOTE]);
+    refuse_map = false;
+    assert(nx_parse_item(colored, false, NX_K_NOTE) && g_nx.ncd == 1);
+    struct nx_cd *old = g_nx.cds;
+    g_nx.ncd = g_nx.capcd;
+    refuse_map = true;
+    assert(!nx_parse_item(colored, false, NX_K_NOTE));
+    assert(g_nx.cds == old && g_nx.ncd == g_nx.capcd);
+    refuse_map = false;
+    nx_free_load();
+    assert(mapped == before);
+    g_ens.room = 10; g_ens.n = 9;
+    assert(en_clone_allowed(EN_CLONES - 1) && !en_clone_allowed(EN_CLONES));
+    g_ens.n++;
+    assert(!en_clone_allowed(0));
+    memset(&g_ens, 0, sizeof g_ens);
+    _Alignas(8) char wall[256] = {0};
+    me_fix_obst(wall, -2, 1, 2, 2);
+    assert(me_tab_get(wall) && ME_I(wall, OD_LINE) == 0);
+    me_fix_obst(wall, 1, 1, 1, 2);
+    assert(!me_tab_get(wall));
+    g_me_spawned = true; me_tab_touch();
+}
+
 int main(int argc, char **argv) {
     static const char *const mine = "bsd_additive_0123456789abcdef01234567";
     p_string_new = string_new, o_NxV3Json = o_NxV2Json = json, o_ModelLoad = load;
@@ -154,6 +202,7 @@ int main(int argc, char **argv) {
     mods_allow(MAP_NOODLE | MAP_MAPPING), writtenSize = 0;
     TRY(mine, "\"orbeatsMods\":\"NMC\",", true, true, true);
     assert(strstr(written, "1 notes"));
+    test_pressure();
     TRY(mine, "\"orbeatsMods\":\"C\",", false, false, true);
     TRY(mine, "\"orbeatsMods\":\"\",", false, false, false);
     TRY(mine, "", false, false, false);

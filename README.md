@@ -15,13 +15,21 @@ the PS4 and starts them with the game. Their options are on the **Mods** page le
 | Mapping Extensions | Plays maps with notes and walls outside the usual lanes, and in between them. Experimental. | [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) by Mateusz Dera (GPL-3.0), see [map-mods](map-mods/README.md) |
 | Menu Extras | Skips the health warning when Beat Saber starts, and hides the advertisement for music packs in the main menu. Each has its own switch on the Mods page. | – |
 | Noodle Extensions | Plays maps whose notes and walls fly, turn and move in their own ways. Experimental: very large maps can run slowly or stop the game. | [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) by Mateusz Dera (GPL-3.0), see [map-mods](map-mods/README.md) |
-| Performance | Trade picture quality for a steadier frame rate: resolution, reflections, anti-aliasing, glow and smoke, each on its own. It also writes the frame rate of every song to OrBeats' log. | – |
+| Performance | Choose Game default, Balanced, Performance or a Custom resolution. Logs frame times. | – |
 | Replays | Records every song you finish. A Replay button next to Play shows it again, through your eyes or from outside. Optional Capture Gallery video is experimental. | By HyperNfs |
 | Saber Offset | Moves and turns the sabers in your hands, so that they fit how you hold your PS Move. Change it on the Mods page in Beat Saber and see it at once: the pointer in the menu moves along. | The idea of [EasyOffset](https://github.com/Reezonate/EasyOffset) |
+| TrickSaber | Experimental cosmetic PS Move tricks. Off by default. | Inspired by [TrickSaber](https://github.com/ToniMacaroni/TrickSaber); independent PS4 implementation |
 | TV Camera | Gives the TV a view of its own: smooth first person, third person, or your own camera files from Camera2 for PC. Choose separate views for the menu and songs. The settings no longer show a preview. | [Camera2](https://github.com/kinsi55/CS_BeatSaber_Camera2) by Kinsi (MIT), ported by HyperNfs |
 | Tweaks | Turn off what gets in the way while you play: note debris, burn marks on the floor, sparks, bomb explosions, score numbers, saber clashes and beat lines. Debris and burn marks are off at first. | [Tweaks55](https://github.com/kinsi55/BeatSaber_Tweaks55) by Kinsi (MIT) |
 
 Mods for PC and Quest don't run on the PS4. Each one here was written again for it.
+
+## Updating and playing
+
+Close Beat Saber, then use **OrBeats → Mods → Installed** to update. Update **all installed map extensions together**: the first one loaded supplies the shared engine. See [map mod limits and crash reports](map-mods/README.md).
+
+- **Performance 1.1.0:** Balanced uses 90% resolution with reflections and smoke off. Performance uses 80% and also disables smoothing, wall effects, glow and distortion. Game default passes the game's settings through. Pick **Custom** with a percentage to use the six manual controls. Presets ignore those controls without erasing them. Old resolution choices remain Custom.
+- **TrickSaber 1.0.0:** in **Mods → TrickSaber**, choose **Spin** or **Throw and return**. Hold either Move trigger during a song, then release. Throw moves the model up to 45 cm relative to your hand. Cuts and trails still follow your hand. This is not a physics throw. Other mods can also use the triggers; test separately first.
 
 ## Replay video (experimental)
 
@@ -40,6 +48,8 @@ Close-ups need sabers or a note in the scene. Optional Unity messages go to `/da
 Turn debugging off when done.
 
 ## Make a mod
+
+[Porting guide and pull request checklist](CONTRIBUTING.md). Anyone can propose a mod. Native code needs review before it reaches the shared index.
 
 A mod is one folder in `mods/` with `mod.c` and `mod.json`, and a picture in `pictures/` (PNG, 512 x 512). `sdk/orbeats_mod.h` is all it needs and has an
 example at the top. Build it with clang, lld and the OpenOrbis toolchain; next to an OrBeats checkout that is only:

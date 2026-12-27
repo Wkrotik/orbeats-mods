@@ -13,6 +13,7 @@ draw(f'<rect x="150" y="196" width="120" height="120" rx="22" fill="{RED}" trans
 draw(f'<path d="M126 256h230M306 200l56 56-56 56" {LINE} stroke="{INK}"/><path d="M400 160v192" {LINE} stroke="{BLUE}"/><rect x="112" y="150" width="60" height="60" rx="12" fill="{RED}"/>', ROOT / "pictures/jump-distance.png")
 
 SHAPES = {
+    "trick-saber": f'<path d="M146 262a111 111 0 0 1 194-80l22 30m0-63v63h-63M366 250a111 111 0 0 1-194 80l-22-30m0 63v-63h63" {LINE} stroke="{INK}"/><path d="M324 124L213 338" {LINE} stroke="{BLUE}"/><path d="M213 338l-23 44" {LINE} stroke="{RED}"/>',
     "saber-offset": f'<path d="M168 372L330 150" {LINE} stroke="{BLUE}"/><path d="M168 372l30-41" stroke-width="44" fill="none" stroke-linecap="round" stroke="{INK}"/><path d="M300 330h96M348 282v96" {LINE} stroke="{INK}"/>',
     "intro-skip": f'<path d="M140 176l84 80-84 80zM246 176l84 80-84 80z" fill="{INK}"/><path d="M372 170v172" {LINE} stroke="{BLUE}"/>',
     "bail-out": f'<circle cx="256" cy="256" r="118" {LINE} stroke="{INK}"/><circle cx="256" cy="256" r="48" {LINE} stroke="{RED}"/><path d="M173 173l49 49M290 290l49 49M339 173l-49 49M222 290l-49 49" {LINE} stroke="{INK}"/>',

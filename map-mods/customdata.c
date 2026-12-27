@@ -357,9 +357,10 @@ static const char *an_parse(const char *p, bool v2, uint32_t *out) {
     if (it.fail) return NULL;
     if (any) {
         if (g_an_nobjs == g_an_capobjs) {
-            g_an_capobjs = g_an_capobjs ? g_an_capobjs * 2 : 1024;
-            g_an_objs = bm_realloc(g_an_objs, (size_t)g_an_capobjs * sizeof(o));
-            if (!g_an_objs) { g_an_capobjs = g_an_nobjs = 0; g_nx_why = "no memory for animation objects"; return NULL; }
+            uint32_t cap = g_an_capobjs ? g_an_capobjs * 2 : 1024;
+            struct an_obj *next = bm_realloc(g_an_objs, (size_t)cap * sizeof(o));
+            if (!next) { g_nx_why = "no memory for animation objects"; return NULL; }
+            g_an_objs = next; g_an_capobjs = cap;
         }
         g_an_objs[g_an_nobjs++] = o; *out = g_an_nobjs;
     }
@@ -918,16 +919,32 @@ static const char *pd_parse(const char *p, bool v2) {
     }
     return d.fail ? NULL : d.p;
 }
+// Most files are already ordered. Avoid quadratic insertion shifts for large generated
+// tracks, and keep the author's order for events on the same beat.
+static bool tk_order(struct tk_event *ev, unsigned n) {
+    unsigned i = 1;
+    while (i < n && ev[i - 1].beat <= ev[i].beat) i++;
+    if (i >= n) return true;
+    struct tk_event *tmp = bm_alloc((size_t)n * sizeof(*tmp));
+    if (!tmp) { g_nx_why = "no memory to order track events"; return false; }
+    for (unsigned width = 1; width < n; width *= 2) {
+        for (unsigned lo = 0; lo + width < n; lo += 2 * width) {
+            unsigned mid = lo + width, hi = mid + width < n ? mid + width : n;
+            if (ev[mid - 1].beat <= ev[mid].beat) continue;
+            unsigned left = lo, right = mid;
+            for (unsigned k = lo; k < hi; k++)
+                tmp[k] = right == hi || (left < mid && ev[left].beat <= ev[right].beat) ? ev[left++] : ev[right++];
+            memcpy(ev + lo, tmp + lo, (hi - lo) * sizeof(*ev));
+        }
+    }
+    bm_free(tmp);
+    return true;
+}
 static const char *tk_parse_events(const char *p, bool v2) {
     if (*p != '[') return nx_skip(p);
     struct nx_it it = { p + 1, false };
     while (nx_elem(&it)) if (!(it.p = tk_parse_event(it.p, v2))) return NULL;
-    if (it.fail) return NULL;
-    for (unsigned i = 1; i < g_tk.nev; i++) {  // files are in beat order as a rule; keep the order of equal beats
-        struct tk_event e = g_tk.ev[i]; unsigned j = i;
-        while (j && g_tk.ev[j - 1].beat > e.beat) { g_tk.ev[j] = g_tk.ev[j - 1]; j--; }
-        g_tk.ev[j] = e;
-    }
+    if (it.fail || !tk_order(g_tk.ev, g_tk.nev)) return NULL;
     return it.p;
 }
 static void tk_reset(void) { g_tk.cur = 0; g_tk.beat = 0; memset(g_tk.st, 0, sizeof(g_tk.st)); g_tk.player = 0; g_tk.origin = NULL; g_tk.moved = false; }
@@ -1227,9 +1244,10 @@ static const char *ev_parse_item(const char *p, bool v2) {
     if (e.x.f && (e.type == 8 || e.type == 12 || e.type == 13)) { e.has = true; g_evf.extras++; } else e.x.f = 0;
     if (e.has) g_evf.coloured++;
     if (g_evf.n == g_evf.cap) {
-        g_evf.cap = g_evf.cap ? g_evf.cap * 2 : 256;
-        g_evf.items = bm_realloc(g_evf.items, (size_t)g_evf.cap * sizeof(e));
-        if (!g_evf.items) { g_evf.n = g_evf.cap = 0; g_nx_why = "no memory for light events"; return NULL; }
+        int cap = g_evf.cap ? g_evf.cap * 2 : 256;
+        struct ev_item *next = bm_realloc(g_evf.items, (size_t)cap * sizeof(e));
+        if (!next) { g_nx_why = "no memory for light events"; return NULL; }
+        g_evf.items = next; g_evf.cap = cap;
     }
     g_evf.items[g_evf.n++] = e;
     return it.p;
@@ -1261,8 +1279,10 @@ static const char *nx_parse_item(const char *p, bool v2, int kind) {
     if (!g_nx_noodle) cd.flags &= NX_F_COLOR | NX_F_NOSPAWNFX;
     if (cd.flags) {
         if (g_nx.ncd == g_nx.capcd) {
-            g_nx.capcd = g_nx.capcd ? g_nx.capcd * 2 : 1024;
-            g_nx.cds = bm_realloc(g_nx.cds, (size_t)g_nx.capcd * sizeof(cd));
+            int cap = g_nx.capcd ? g_nx.capcd * 2 : 1024;
+            struct nx_cd *next = bm_realloc(g_nx.cds, (size_t)cap * sizeof(cd));
+            if (!next) { g_nx_why = "no memory for object custom data"; return NULL; }
+            g_nx.cds = next; g_nx.capcd = cap;
         }
         item.cd = g_nx.ncd;
         g_nx.cds[g_nx.ncd++] = cd;
@@ -1276,8 +1296,10 @@ static const char *nx_parse_item(const char *p, bool v2, int kind) {
         if (cd.flags & NX_F_LEN) g_nx.n_len++;
     }
     if (g_nx.n[kind] == g_nx.cap[kind]) {
-        g_nx.cap[kind] = g_nx.cap[kind] ? g_nx.cap[kind] * 2 : 4096;
-        g_nx.items[kind] = bm_realloc(g_nx.items[kind], (size_t)g_nx.cap[kind] * sizeof(item));
+        int cap = g_nx.cap[kind] ? g_nx.cap[kind] * 2 : 4096;
+        struct nx_item *next = bm_realloc(g_nx.items[kind], (size_t)cap * sizeof(item));
+        if (!next) { g_nx_why = "no memory for chart objects"; return NULL; }
+        g_nx.items[kind] = next; g_nx.cap[kind] = cap;
     }
     g_nx.items[kind][g_nx.n[kind]++] = item;
     return it.p;
@@ -1292,7 +1314,7 @@ static const char *nx_parse_array(const char *p, bool v2, int kind, unsigned *co
         g_nx_where = it.p; nx_text_release(it.p);
         if (kind >= 0 && *it.p == '{') it.p = nx_parse_item(it.p, v2, kind);
         else {
-            if (kind >= 0) { const char *q = nx_parse_item("{}", v2, kind); (void)q; }
+            if (kind >= 0 && !nx_parse_item("{}", v2, kind)) return NULL;
             it.p = nx_skip(it.p);
         }
     }
@@ -1506,7 +1528,14 @@ static bool nx_begin(void *json, bool v2) {
                   text && g_nx_where ? g_nx_where : "");
     mem_log("after parsing, text still held");
     nx_narrow_free(text);
-    if (!ok) { nx_free_load(); return true; }
+    if (!ok) {
+        // No partial lighting, scenery or track events after a refused parse.
+        nx_free_load(); ev_free_file();
+        g_en.n = g_nlid_over = g_nbpm = g_tk.nev = 0;
+        tk_reset();
+        g_nx_spawned = true;  // Discard retained tables before the next parse, even if nothing spawns.
+        return true;
+    }
     if (g_nx.ncd) {
         unsigned cap = 64;
         while (cap < (unsigned)g_nx.ncd * 2) cap *= 2;
@@ -1596,9 +1625,10 @@ static const char *fk_collect(const char *p, bool fake, struct fk_el **els, int 
             }
         }
         if (*n == *cap) {
-            *cap = *cap ? *cap * 2 : 1024;
-            *els = bm_realloc(*els, (size_t)*cap * sizeof(**els));
-            if (!*els) return NULL;
+            int size = *cap ? *cap * 2 : 1024;
+            struct fk_el *next = bm_realloc(*els, (size_t)size * sizeof(**els));
+            if (!next) return NULL;
+            *els = next; *cap = size;
         }
         (*els)[*n] = (struct fk_el){ start, (int)(end - start), beat, *n, fake }; (*n)++;
         it.p = end;
@@ -3070,7 +3100,9 @@ static void *en_material(uint8_t shader, const float *col, uint8_t kwset) {
 }
 // Makes the shape of one entry under the environment's root object (so it goes away with the level). Returns its
 // transform.
-enum { EN_SHAPES = 3000 };
+enum { EN_SHAPES = 3000, EN_CLONES = 512 };
+// One match can clone an entire subtree. Count attempts across all selectors, including failed clones.
+static bool en_clone_allowed(unsigned attempts) { return attempts < EN_CLONES && g_ens.n < g_ens.room; }
 typedef struct { float x, y, z; } an_v3;
 typedef struct { float x, y, z, w; } an_q;
 static struct { bool ready; an_v3 (*get_pos)(void *, const MethodInfo *); void (*set_pos)(void *, an_v3, const MethodInfo *);
@@ -3330,7 +3362,8 @@ static void en_apply(void) {
         if (g_mat_handle[i]) { p_gchandle_free(g_mat_handle[i]); g_mat_handle[i] = 0; }
         if (i < g_nmat) g_mat[i].obj = NULL;
     }
-    unsigned shapes = 0, shape_fail = 0;
+    unsigned shapes = 0, shape_fail = 0, attempts = 0;
+    bool clone_limit = false;
     for (unsigned k = 0; k < g_en.n; k++) {
         const struct en_entry *e = &g_en.e[k];
         unsigned hits = 0;
@@ -3348,12 +3381,15 @@ static void en_apply(void) {
         char must[64] = "";
         if (e->method == EN_REGEX) re_literal(e->id, must, sizeof(must));
         for (int i = 0; i < limit; i++) {
+            if (e->dup && !en_clone_allowed(attempts)) { clone_limit = true; break; }
             uint32_t po = g_ens.off[i];
             if (po < 2 || (must[0] && !strstr(g_ens.buf + po, must)) || !en_match(e, g_ens.buf + po)) continue;
             hits++;
             void *targets[201]; int nt = 0;
             if (!e->dup) targets[nt++] = g_ens.tr[i];
             for (int d = 0; d < e->dup; d++) {  // the copies take the entry's properties, the original stays as it is
+                if (!en_clone_allowed(attempts)) { clone_limit = true; break; }
+                attempts++;
                 void *go = call0(g_ens.tr[i], "get_gameObject"), *parent = call0(g_ens.tr[i], "get_parent"), *copy = NULL;
                 bool stays = true; void *a3[3] = { go, parent, &stays }, *a1[1] = { go };
                 if (go && parent && m_clone) copy = invoke("Object.Internal_CloneSingleWithParent", m_clone, NULL, a3);
@@ -3374,6 +3410,7 @@ static void en_apply(void) {
         if (k < 8) slog("Chroma environment: entry %u \"%.60s\" (method %d, flags 0x%x, %u copies each, track %u) -> %u objects, %lu us", k, e->id, e->method,
                         e->flags, e->dup, e->track, hits, (unsigned long)(sceKernelGetProcessTime() - te));
     }
+    if (clone_limit) slog("Chroma environment: skipped further copies after %u attempts (%d transforms)", attempts, g_ens.n);
     if (copies || tracked || shapes || shape_fail) slog("Chroma environment: %u copies made, %u shapes made (%u failed), %u objects follow a track", copies, shapes, shape_fail, tracked);
     slog("Chroma environment: %u entries on %d environment objects (of %d transforms): %u changes, %u entries matched nothing; %u entries "
          "had parts NOT SUPPORTED; took %lu ms (listing %lu ms)", g_en.n, in_scene, n, changed, no_match, g_en.other,

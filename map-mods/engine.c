@@ -545,8 +545,9 @@ static void me_tab_touch(void) {
     g_me_count = g_me_hits = g_me_full = 0; g_me_notes = g_me_walls = 0;
     g_me_spawned = false;
 }
+static void me_tab_drop(void *key);
 static void me_tab_put(void *key, int line, int layer, int width, int height) {
-    if (g_me_count >= ME_SLOTS / 4 * 3) { g_me_full++; return; }
+    if (g_me_count >= ME_SLOTS / 4 * 3) { g_me_full++; me_tab_drop(key); return; }
     unsigned i = me_slot(key);
     while (g_me_tab[i].key && g_me_tab[i].key != key) i = (i + 1) & (ME_SLOTS - 1);
     if (!g_me_tab[i].key) g_me_count++;
@@ -597,15 +598,15 @@ static float *hk_MeNoteSpawn(float *ret, void *md, void *note, void *mi) {
     return ret;
 }
 static float me_jump_offset_y(void *md) {
-    static void *provider; static float value; static uint64_t at;
+    static void *provider; static float value;
     void *p = *(void **)((char *)md + MD_JUMP_OFFSET);
-    uint64_t now = sceKernelGetProcessTime();
-    if (p && p != provider) {  // EXPERIMENT: read once per level, no periodic refresh
+    if (!p) { provider = NULL; return 0; }
+    if (p != provider) {
         Il2CppObject *r = call0(p, "get_jumpOffsetY");
         if (!r) r = call0(p, "IJumpOffsetYProvider.get_jumpOffsetY");
         value = r ? ME_F(r, 0x10) : 0;
         if (p != provider) slog("ME jump offset y: %.3f (%s)", value, r ? "read" : "NOT READ");
-        provider = p; at = now;
+        provider = p;
     }
     return value;
 }
@@ -656,7 +657,7 @@ static void me_fix_note(void *note, int line, int layer, int dir, bool has_dir) 
         int gl = me_grid_line(line), gy = me_grid_layer(layer);
         ME_I(note, ND_LINE) = gl; ME_I(note, ND_FLIP_LINE) = gl;
         ME_I(note, ND_LAYER) = gy; ME_I(note, ND_BEFORE_JUMP) = gy;
-    }
+    } else me_tab_drop(note);  // An ordinary object can reuse the same address AND beat.
     if (!has_dir) return;
     // The game has a native angle offset per note: direction "down" plus the angle gives any cut angle.
     if (dir >= 1000 && dir <= 1360) { ME_I(note, ND_CUTDIR) = 1; ME_F(note, ND_ANGLE) += 1000 - dir; }
@@ -687,7 +688,7 @@ static void *hk_MeV3Bomb(void *self, void *save, void *mi) {
 static void me_fix_obst(void *r, int line, int layer, int width, int height) {
     if (g_muted) return;
     bool special = line < 0 || line > 3 || me_layer_special(layer) || width < 1 || me_precise(width) || me_precise(height);
-    if (!special) return;  // an ordinary wall: the game's own values stay
+    if (!special) { me_tab_drop(r); return; }  // An ordinary wall must not inherit a recycled entry.
     int gl = me_grid_line(line);
     me_tab_put(r, line, layer, width, height);
     ME_I(r, OD_LINE) = gl;

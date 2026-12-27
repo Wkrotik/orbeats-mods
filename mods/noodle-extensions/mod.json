@@ -1,7 +1,7 @@
 {
   "name": "Noodle Extensions",
   "author": "Aeroluna, for the PS4 by Mateusz Dera",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Plays maps whose notes and walls fly, turn and move in their own ways. Experimental: very large maps can run slowly or stop the game.",
   "license": "GPL-3.0-only, with parts under MIT",
   "origin": "https://github.com/Aeroluna/Heck",

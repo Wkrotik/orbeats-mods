@@ -4,7 +4,10 @@
 #include <stdio.h>
 #include "orbeats_mod.h"
 
-ORB_CHOICE(resolution, "Resolution", 0, "Default", "90 %", "80 %", "70 %", "60 %", "110 %", "120 %")
+// Seven rows in the v1 SDK. Keep all seven saved resolution indices as Custom,
+// and append presets so old profiles retain their exact manual settings.
+enum { STOCK = 7, BALANCED, FAST };
+ORB_CHOICE(resolution, "Preset / resolution", 0, "Custom 100%", "Custom 90%", "Custom 80%", "Custom 70%", "Custom 60%", "Custom 110%", "Custom 120%", "Game default", "Balanced", "Performance")
 ORB_CHOICE(mirror, "Floor reflections", 0, "Default", "Off", "Low", "Medium", "High")
 ORB_CHOICE(smoothing, "Anti-aliasing", 0, "Default", "Off", "2x", "4x")
 ORB_CHOICE(walls, "Walls", 0, "Default", "Simple", "Medium", "High")
@@ -62,13 +65,25 @@ static void hk_apply(void *self, char *settings, int scene, const void *method) 
     snprintf(line, sizeof(line), "scene %d. The game's own: resolution %.2f, reflections %d, anti-aliasing %d, walls %d, glow %d, smoke %d, distortion %d", scene, (double)ORB_FIELD(float, q, f_scale),
              ORB_FIELD(int, q, f_mirror), ORB_FIELD(int, q, f_smoothing), ORB_FIELD(int, q, f_walls), ORB_FIELD(int, q, f_effect), ORB_FIELD(char, q, f_smoke), ORB_FIELD(char, q, f_distortion));
     orb_log(line);
-    ORB_FIELD(float, q, f_scale) *= SCALE[resolution.now];
-    if (mirror.now) ORB_FIELD(int, q, f_mirror) = mirror.now - 1;
-    if (smoothing.now) ORB_FIELD(int, q, f_smoothing) = SAMPLES[smoothing.now];
-    if (walls.now) ORB_FIELD(int, q, f_walls) = walls.now - 1;
-    if (!orb_on(&glow)) ORB_FIELD(int, q, f_effect) = 0;
-    if (!orb_on(&smoke)) ORB_FIELD(char, q, f_smoke) = 0;
-    if (!orb_on(&distortion)) ORB_FIELD(char, q, f_distortion) = 0;
+    const int mode = resolution.now;
+    if (mode == BALANCED || mode == FAST) {
+        // Only reduce work; don't raise a lower scene-specific setting.
+        ORB_FIELD(float, q, f_scale) *= mode == FAST ? 0.8f : 0.9f;
+        ORB_FIELD(int, q, f_mirror) = 0;
+        ORB_FIELD(char, q, f_smoke) = 0;
+        if (mode == FAST) {
+            ORB_FIELD(int, q, f_smoothing) = ORB_FIELD(int, q, f_walls) = ORB_FIELD(int, q, f_effect) = 0;
+            ORB_FIELD(char, q, f_distortion) = 0;
+        }
+    } else if (mode >= 0 && mode < STOCK) {
+        ORB_FIELD(float, q, f_scale) *= SCALE[mode];
+        if (mirror.now) ORB_FIELD(int, q, f_mirror) = mirror.now - 1;
+        if (smoothing.now) ORB_FIELD(int, q, f_smoothing) = SAMPLES[smoothing.now];
+        if (walls.now) ORB_FIELD(int, q, f_walls) = walls.now - 1;
+        if (!orb_on(&glow)) ORB_FIELD(int, q, f_effect) = 0;
+        if (!orb_on(&smoke)) ORB_FIELD(char, q, f_smoke) = 0;
+        if (!orb_on(&distortion)) ORB_FIELD(char, q, f_distortion) = 0;
+    }
     o_apply(self, settings, scene, method);
     memcpy(q, before, SIZE);  // The game must not save these as its own.
 }

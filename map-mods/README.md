@@ -3,6 +3,12 @@
 This folder plays maps made for **Noodle Extensions**, **Chroma** and **Mapping Extensions**. It is experimental. Each of the three is a mod of its own in `mods/`, and each
 contains all of this code: the first one that starts runs it, and the others only tell it what is allowed as well.
 
+## 1.0.1 and crash reports
+
+Update every installed extension together. This version checks failed chart allocations, orders out-of-order Noodle events without quadratic shifts, drops stale Mapping Extensions positions on reused objects, and limits Chroma to 512 scene clone attempts per load or the remaining transform slots, whichever runs out first. Some scenery may be missing. A single copy can include children, so this is not a memory guarantee.
+
+If a song crashes, keep `/data/orbeats/logs/map-mods.txt` and `/data/orbeats/logs/game.txt` before restarting. Report the map key, difficulty, game/plugin/mod versions, PS4 model and whether the failure was during load or at a particular song time. Try with only required extensions and stock models; add optional mods one by one. Do not post game files or a memory dump. Host tests do not establish PS4 stability.
+
 ## Where it comes from
 
 The code is from [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) 2.00 by Mateusz Dera (GPL-3.0), commit

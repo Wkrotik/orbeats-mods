@@ -1,7 +1,7 @@
 {
   "name": "Mapping Extensions",
   "author": "Kyle1413, for the PS4 by Mateusz Dera",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Plays maps with notes and walls outside the usual lanes, and in between them. Experimental.",
   "license": "GPL-3.0-only, with parts under MIT",
   "origin": "https://github.com/Kylemc1413/MappingExtensions",
