@@ -1,0 +1,50 @@
+{
+  "schema": 1,
+  "mods": [
+    {
+      "id": "jump-distance",
+      "name": "Jump Distance",
+      "author": "Metalit and zeph-yr, for the PS4 by OrBeats",
+      "version": "1.0.0",
+      "description": "Choose how early notes jump towards you, by reaction time or by distance, instead of what each map asks for. Off until you choose one on the Mods page in Beat Saber.",
+      "license": "GPL-3.0-only",
+      "origin": "https://github.com/Metalit/QuestJDFixer",
+      "game": "CUSA12878 2.04",
+      "orbeats": "0.10.0",
+      "file": "dist/jump-distance-1.0.0.prx",
+      "bytes": 54096,
+      "sha256": "cbbc935844784f9f8bdbc7b7e4a3533cbd028237b7aae9dc510bf916efb9d20a",
+      "picture": "pictures/jump-distance.png"
+    },
+    {
+      "id": "performance",
+      "name": "Performance",
+      "author": "OrBeats",
+      "version": "1.0.0",
+      "description": "Trade picture quality for a steadier frame rate: resolution, reflections, anti-aliasing, glow and smoke, each on its own. It also writes the frame rate of every song to OrBeats' log.",
+      "license": "GPL-3.0-only",
+      "origin": "",
+      "game": "CUSA12878 2.04",
+      "orbeats": "0.10.0",
+      "file": "dist/performance-1.0.0.prx",
+      "bytes": 54064,
+      "sha256": "e56a5ad36afb48fc1026e6e7ef7296719527dae0b3fb1d91e14a284e9f2fb98d",
+      "picture": "pictures/performance.png"
+    },
+    {
+      "id": "tweaks",
+      "name": "Tweaks",
+      "author": "Kinsi, for the PS4 by OrBeats",
+      "version": "1.0.0",
+      "description": "Turn off what gets in the way while you play: note debris, burn marks on the floor, sparks, bomb explosions, score numbers, saber clashes and beat lines. Debris and burn marks are off at first.",
+      "license": "GPL-3.0-only",
+      "origin": "https://github.com/kinsi55/BeatSaber_Tweaks55",
+      "game": "CUSA12878 2.04",
+      "orbeats": "0.10.0",
+      "file": "dist/tweaks-1.0.0.prx",
+      "bytes": 53280,
+      "sha256": "20e08f754ca277876b8ad3f756c728214c1a9cd5e07cc851b492fbfb02723d8c",
+      "picture": "pictures/tweaks.png"
+    }
+  ]
+}

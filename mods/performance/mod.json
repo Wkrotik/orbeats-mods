@@ -1,0 +1,8 @@
+{
+  "name": "Performance",
+  "author": "OrBeats",
+  "version": "1.0.0",
+  "description": "Trade picture quality for a steadier frame rate: resolution, reflections, anti-aliasing, glow and smoke, each on its own. It also writes the frame rate of every song to OrBeats' log.",
+  "license": "GPL-3.0-only",
+  "origin": ""
+}
