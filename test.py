@@ -8,7 +8,7 @@ import collections, itertools, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-NEEDS_GAME = {"developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "bail-out", "counters"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
+NEEDS_GAME = {"developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "bail-out", "counters", "trick-saber"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
 MAP_MODS = {"noodle-extensions", "chroma", "mapping-extensions"}  # These find the game's functions themselves, so they are started on their own.
 PLUGIN = Path(os.environ.get("ORBEATS", ROOT.parent / "Orbeats")) / "plugin"
 
