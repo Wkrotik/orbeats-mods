@@ -1,0 +1,10 @@
+{
+  "name": "Developer Tools (debug only)",
+  "author": "OrBeats",
+  "version": "1.0.0",
+  "description": "For mod and model developers only. Saves pictures, object lists and game messages under /data/orbeats/logs. Off until enabled on the Mods page.",
+  "warning": "Not for normal play. Capturing pictures and objects can make the game stutter.",
+  "license": "GPL-3.0-only",
+  "origin": "",
+  "orbeats": "0.11.0"
+}

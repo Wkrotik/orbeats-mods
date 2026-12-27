@@ -8,7 +8,7 @@ import collections, itertools, json, os, re, subprocess, sys, tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-NEEDS_GAME = {"replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "bail-out", "counters"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
+NEEDS_GAME = {"developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "bail-out", "counters"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
 MAP_MODS = {"noodle-extensions", "chroma", "mapping-extensions"}  # These find the game's functions themselves, so they are started on their own.
 PLUGIN = Path(os.environ.get("ORBEATS", ROOT.parent / "Orbeats")) / "plugin"
 
@@ -39,8 +39,10 @@ def main():
         subprocess.run(["clang++", "-std=c++17", "-O1", "-g", "-mstackrealign", f"-I{PLUGIN}/include", f"-I{PLUGIN}/tests/native/sdk", PLUGIN / "tests/run_plugin.cpp", "-o", work / "run", "-lpthread",
                         "-ldl"], check=True)
         for source in sorted((ROOT / "tests").glob("*.c")):  # What can be tested without a game.
-            subprocess.run(["clang", "-std=gnu11", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wno-missing-braces", "-I", ROOT / "sdk", source, "-lm", "-o", work / "part"], check=True)
-            print(f"{source.stem}: {subprocess.run([work / 'part'], check=True, capture_output=True, text=True).stdout.strip()}")
+            subprocess.run(["clang", "-std=gnu11", "-g", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wno-missing-braces",
+                            "-I", ROOT / "tests", "-I", ROOT / "sdk", source, "-lm", "-lpthread", "-o", work / "part"], check=True)
+            result = subprocess.run([work / "part"], cwd=work, check=True, stdout=subprocess.PIPE, text=True)
+            print(f"{source.stem}: {result.stdout.strip()}")
         mods, methods, options, fields = [], set(), {}, set()
         for path in sorted((ROOT / "mods").iterdir()):
             code = (path / "mod.c").read_text()

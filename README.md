@@ -8,6 +8,7 @@ the PS4 and starts them with the game. Their options are on the **Mods** page le
 | Bail Out | Keep playing when your energy runs out. The song still counts as failed at the end, so no score is saved that you did not earn. | The idea of [BailOutMode](https://github.com/Zingabopp/BailOutMode) |
 | Chroma | Shows the own colours that maps give to notes, walls and lights. Maps that ask for it can be played without it, too. | [Custom4Saber](https://github.com/Mateusz-Dera/Custom4Saber) by Mateusz Dera (GPL-3.0), see [map-mods](map-mods/README.md) |
 | Counters | Shows more below your score in a song: misses, the average points of your cuts for each hand, and the exact percentage. | The idea of [CountersPlus](https://github.com/NuggoDEV/CountersPlus) |
+| Developer Tools | **Debugging only, not for normal play.** Captures pictures, object lists and Unity messages to help diagnose mods and models. Off by default. | – |
 | Intro Skip | Pull a trigger during a long intro to jump to two seconds before the first note. After the last note it jumps to the end of the song. | The idea of [Intro-Skip](https://github.com/Loloppe/Intro-Skip) |
 | Jump Distance | Choose how early notes jump towards you, by reaction time or by distance, instead of what each map asks for. Off until you choose one on the Mods page in Beat Saber. | [JDFixer for Quest](https://github.com/Metalit/QuestJDFixer) by Metalit (GPL-3.0) |
 | Leaderboards | Shows the world's scores next to your songs, from ScoreSaber or BeatLeader: page by page, with accuracy and pp, and where your own best score would stand. It only reads: scores can't be sent from a PS4. | – |
@@ -21,6 +22,13 @@ the PS4 and starts them with the game. Their options are on the **Mods** page le
 | Tweaks | Turn off what gets in the way while you play: note debris, burn marks on the floor, sparks, bomb explosions, score numbers, saber clashes and beat lines. Debris and burn marks are off at first. | [Tweaks55](https://github.com/kinsi55/BeatSaber_Tweaks55) by Kinsi (MIT) |
 
 Mods for PC and Quest don't run on the PS4. Each one here was written again for it.
+
+## Developer Tools (debug only)
+
+**Do not install this for normal play.** Taking pictures and listing objects can stall the game. To debug a mod or model, enable debugging under **Mods → Developer Tools**.
+Hold both triggers for two seconds and release, or choose a timer. The last five sets of JPEGs and optional object lists are kept in `/data/orbeats/logs/pictures`.
+Close-ups need sabers or a note in the scene. Optional Unity messages go to `/data/orbeats/logs/game.txt` (up to 1,000 main-thread messages per game session).
+Turn debugging off when done.
 
 ## Make a mod
 

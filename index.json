@@ -47,6 +47,22 @@
       "picture": "pictures/counters.png"
     },
     {
+      "id": "developer-tools",
+      "name": "Developer Tools (debug only)",
+      "author": "OrBeats",
+      "version": "1.0.0",
+      "description": "For mod and model developers only. Saves pictures, object lists and game messages under /data/orbeats/logs. Off until enabled on the Mods page.",
+      "warning": "Not for normal play. Capturing pictures and objects can make the game stutter.",
+      "license": "GPL-3.0-only",
+      "origin": "",
+      "orbeats": "0.11.0",
+      "game": "CUSA12878 2.04",
+      "file": "dist/developer-tools-1.0.0.prx",
+      "bytes": 70912,
+      "sha256": "3f36295fc8c4fdcaf13aa498b1e1e1717c51cee4ef1e77ebf203e134e53b7dbd",
+      "picture": "pictures/developer-tools.png"
+    },
+    {
       "id": "intro-skip",
       "name": "Intro Skip",
       "author": "OrBeats, after Intro Skip by Loloppe",

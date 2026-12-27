@@ -21,6 +21,7 @@ SHAPES = {
     "mapping-extensions": f'<path d="M132 132v248h248" {LINE} stroke="{INK}"/><path d="M206 206h26M290 206h26M206 290h26" {LINE} stroke="{DIM}"/><rect x="290" y="290" width="76" height="76" rx="16" fill="{RED}"/>'
                           f'<rect x="352" y="118" width="60" height="60" rx="13" fill="{BLUE}"/>',
     "chroma": f'<circle cx="216" cy="222" r="78" fill="{RED}"/><circle cx="302" cy="222" r="78" fill="{BLUE}" fill-opacity=".85"/><circle cx="259" cy="298" r="78" fill="{INK}" fill-opacity=".8"/>',
+    "developer-tools": f'<path d="M206 176l-84 80 84 80M306 176l84 80-84 80" {LINE} stroke="{INK}"/><path d="M286 142l-60 228" {LINE} stroke="{RED}"/>',
 }
 for name, shape in SHAPES.items():
     draw(shape, ROOT / f"pictures/{name}.png")
