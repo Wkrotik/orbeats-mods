@@ -27,12 +27,7 @@ enum { MENU, SONG };
     X(fov, "UnityEngine.Camera", "set_fieldOfView", 1) \
     X(mask, "UnityEngine.Camera", "get_cullingMask", 0) \
     X(set_mask, "UnityEngine.Camera", "set_cullingMask", 1) \
-    X(msaa, "UnityEngine.Camera", "set_allowMSAA", 1) \
-    X(target, "UnityEngine.Camera", "set_targetTexture", 1) \
-    X(new_picture, "UnityEngine.RenderTexture", "GetTemporary", 4) \
-    X(is_made, "UnityEngine.RenderTexture", "IsCreated", 0) \
-    X(texture, "UnityEngine.UI.RawImage", "set_texture", 1) \
-    X(clone, "UnityEngine.Object", "Internal_CloneSingleWithParent", 3)
+    X(msaa, "UnityEngine.Camera", "set_allowMSAA", 1)
 #define X(id, cls, name, argc) static BsMethod *m_##id;
 METHODS(X)
 #undef X
@@ -55,7 +50,6 @@ static void *g_self, *g_song;       // the camera of the last frame; the clock o
 static int g_scene;
 static float g_time;
 static struct cam_pose g_smooth;
-static struct cam_pose g_tv = { .rot = { 0, 0, 0, 1 }, .fov = 60 };  // where the camera of the menu is now
 enum { BODY = 1 << 3 | 1 << 10 };   // custom characters: the face is on layer 3 and the rest on 10
 
 static void (*o_start)(void *, const BsMethod *);
@@ -194,61 +188,9 @@ static void apply(void *smooth, int scene) {
 
 static void *g_menu;  // the camera of the menu, to show a new pick at once
 
-// ---- The small screen on the Mods page: a copy of the menu's TV camera that draws into a picture. It hangs under the image,
-// so it costs nothing while the page is not open. Two pictures take turns: the camera may see the page itself.
-
-static void *g_screen, *g_image, *g_picture[2];
-
-static void screen_fill(void *image) {
-    static uint32_t handle[2];
-    if ((bs_alive(g_screen) && g_image == image) || !bs_alive(g_menu)) return;
-    for (int i = 0; i < 2 && !g_picture[i]; i++) {
-        // A format without alpha: the game keeps glow strength there, mostly 0, and the menu would draw that as see-through.
-        enum { RGB111110_FLOAT = 22 };
-        void *p = ((void *(*)(int, int, int, int, const BsMethod *))*(void *const *)m_new_picture)(640, 360, 24, RGB111110_FLOAT, m_new_picture);
-        if (!p) { bs_log("the small screen has no picture"); return; }
-        il2cpp_gchandle_new(p, false);
-        g_picture[i] = p;
-    }
-    void *under = BS_CODE(m_transform, void *, void *)(image, m_transform);
-    void *smooth = BS_CODE(m_clone, void *, void *, void *, bool)(g_menu, under, false, m_clone);  // copies its whole object
-    if (!smooth) { bs_log("the small screen has no camera"); return; }
-    for (int i = 0; i < 2; i++) if (handle[i]) il2cpp_gchandle_free(handle[i]);
-    handle[0] = il2cpp_gchandle_new(smooth, false);
-    handle[1] = il2cpp_gchandle_new(image, false);
-    g_screen = smooth;
-    g_image = image;
-    BS_CODE(m_target, void, void *, void *)(BS_FIELD(void *, smooth, f_camera), g_picture[0], m_target);  // never the TV
-    BS_CODE(m_enable, void, void *, bool)(smooth, true, m_enable);
-    bs_log("small screen made");
-}
-
-static void screen_frame(void) {
-    static unsigned frame;
-    void *camera = BS_FIELD(void *, g_screen, f_camera), *main = BS_FIELD(void *, g_screen, f_main);
-    bool draw = ++frame % 2 && bs_alive(g_menu) && bs_alive(main);  // every second frame is enough for a small picture
-    BS_CODE(m_enable, void, void *, bool)(camera, draw, m_enable);
-    if (!draw) return;
-    struct cam_pose at = g_tv;
-    int mask = BS_CODE(m_mask, int, void *)(BS_FIELD(void *, g_menu, f_camera), m_mask);
-    if (!g_on[MENU]) {  // the TV shows the headset
-        at = (struct cam_pose){ BS_CODE(m_head_pos, struct vec, void *)(main, m_head_pos), BS_CODE(m_head_rot, struct cam_quat, void *)(main, m_head_rot), 80 };
-        mask &= ~BODY;
-    }
-    BS_CODE(m_set_mask, void, void *, int)(camera, mask, m_set_mask);
-    BS_CODE(m_place, void, void *, struct vec, struct cam_quat)(BS_CODE(m_transform, void *, void *)(g_screen, m_transform), at.pos, at.rot, m_place);
-    BS_CODE(m_fov, void, void *, float)(camera, at.fov, m_fov);
-    if (frame == 121) bs_log("small screen: picture made %d %d, at %.1f %.1f %.1f, objects %#x", BS_CODE(m_is_made, bool, void *)(g_picture[0], m_is_made),
-                             BS_CODE(m_is_made, bool, void *)(g_picture[1], m_is_made), at.pos.x, at.pos.y, at.pos.z, mask);
-    int next = frame / 2 % 2;
-    BS_CODE(m_texture, void, void *, void *)(g_image, g_picture[!next], m_texture);
-    BS_CODE(m_target, void, void *, void *)(camera, g_picture[next], m_target);
-}
-
 static void hk_start(void *self, const BsMethod *method) {
     static uint32_t handle;
     void *smooth = BS_FIELD(void *, self, f_smooth);
-    if (smooth && smooth == g_screen) return;
     if (!smooth || !BS_FIELD(void *, smooth, f_main) || !BS_FIELD(void *, smooth, f_camera)) { o_start(self, method); return; }
     int scene = scene_of(smooth);
     if (scene == MENU) {
@@ -268,13 +210,11 @@ static void menu_step(int direction) {
 }
 static void song_step(int direction) { bs_pick_step(&g_pick[SONG], direction); bs_picks_save(CHOICE, &g_pick[MENU], &g_pick[SONG]); }
 // The page finds this by its name. The mark is written when the mod runs.
-__attribute__((visibility("default"))) struct { char mark[16]; const char *title; struct bs_setting list[4]; } bsmod_settings_v3 = { "", "TV Camera", {
-    { "TV in the menu", menu_value, { menu_step }, false, false, false }, { "TV in songs", song_value, { song_step }, false, false, false },
-    { .name = "TV now", .value = menu_value, .picture = screen_fill, .is_picture = true } } };
+__attribute__((visibility("default"))) struct { char mark[16]; const char *title; struct bs_setting list[3]; } bsmod_settings_v3 = { "", "TV Camera", {
+    { .name = "TV in the menu", .value = menu_value, .step = menu_step }, { .name = "TV in songs", .value = song_value, .step = song_step } } };
 
 // Takes the place of the game's own following, which has no offset, limits or scripts.
 static void hk_late(void *self, const BsMethod *method) {
-    if (self == g_screen) { screen_frame(); return; }
     void *main = BS_FIELD(void *, self, f_main), *camera = BS_FIELD(void *, self, f_camera);
     bool fresh = self != g_self;
     if (fresh && main) { g_self = self; g_scene = scene_of(self); g_time = 0; }
@@ -293,7 +233,6 @@ static void hk_late(void *self, const BsMethod *method) {
         struct cam_quat rot = BS_CODE(m_head_rot, struct cam_quat, void *)(main, m_head_rot);
         at = cam_follow(c, &g_smooth, pos, rot, dt, fresh);
     }
-    if (self == g_menu) g_tv = at;
     void *transform = BS_CODE(m_transform, void *, void *)(self, m_transform);
     BS_CODE(m_place, void, void *, struct vec, struct cam_quat)(transform, at.pos, at.rot, m_place);
     BS_CODE(m_fov, void, void *, float)(camera, at.fov, m_fov);

@@ -1,6 +1,8 @@
 // Host check: Camera2 files are read, and the camera goes where the PC mod would put it.
+#define MOD_ID "tv-camera"
+#define MOD_VERSION "test"
 #include <assert.h>
-#include "../mods/tv-camera/camera.h"
+#include "../mods/tv-camera/mod.c"
 
 static struct json_reader r;
 static struct cam_config c;
@@ -11,7 +13,20 @@ static char buf[1 << 16];
 #define NEAR(a, b) assert(fabsf((a) - (b)) < 1e-3f)
 #define VEC(v, a, b, d) do { struct vec q = v; NEAR(q.x, a); NEAR(q.y, b); NEAR(q.z, d); } while (0)
 
+// The options: two rows of text and nothing that needs a picture. One without a picture is a white field.
+static void rows(void) {
+    const struct bs_setting *row = bsmod_settings_v3.list;
+    char value[BS_NAME];
+    for (int i = 0; i < 2; i++) {
+        assert(row[i].name && row[i].value && row[i].step && !row[i].is_picture && !row[i].is_switch);
+        row[i].value(value, sizeof(value));
+        assert(!strcmp(value, "Headset view"));
+    }
+    assert(!row[2].name && sizeof(bsmod_settings_v3.list) / sizeof(*row) == 3);
+}
+
 int main(void) {
+    rows();
     const struct vec ahead = { 0, 0, 1 };
     // Unity: 90 degrees about y turns forward to the right, about x turns it down; the order is z, x, y.
     VEC(quat_turn(quat_euler((struct vec){ 0, 90, 0 }), ahead), 1, 0, 0);

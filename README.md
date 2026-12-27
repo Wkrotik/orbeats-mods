@@ -18,7 +18,7 @@ the PS4 and starts them with the game. Their options are on the **Mods** page le
 | Performance | Trade picture quality for a steadier frame rate: resolution, reflections, anti-aliasing, glow and smoke, each on its own. It also writes the frame rate of every song to OrBeats' log. | – |
 | Replays | Records every song you finish. A Replay button next to Play shows it again, through your eyes or from outside. | By HyperNfs |
 | Saber Offset | Moves and turns the sabers in your hands, so that they fit how you hold your PS Move. Change it on the Mods page in Beat Saber and see it at once: the pointer in the menu moves along. | The idea of [EasyOffset](https://github.com/Reezonate/EasyOffset) |
-| TV Camera | Gives the TV a view of its own: smooth first person, third person, or your own camera files from Camera2 for PC. Choose one on the Mods page in Beat Saber. | [Camera2](https://github.com/kinsi55/CS_BeatSaber_Camera2) by Kinsi (MIT), ported by HyperNfs |
+| TV Camera | Gives the TV a view of its own: smooth first person, third person, or your own camera files from Camera2 for PC. Choose separate views for the menu and songs. The settings no longer show a preview. | [Camera2](https://github.com/kinsi55/CS_BeatSaber_Camera2) by Kinsi (MIT), ported by HyperNfs |
 | Tweaks | Turn off what gets in the way while you play: note debris, burn marks on the floor, sparks, bomb explosions, score numbers, saber clashes and beat lines. Debris and burn marks are off at first. | [Tweaks55](https://github.com/kinsi55/BeatSaber_Tweaks55) by Kinsi (MIT) |
 
 Mods for PC and Quest don't run on the PS4. Each one here was written again for it.
