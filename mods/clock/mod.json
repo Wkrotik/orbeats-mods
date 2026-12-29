@@ -1,0 +1,9 @@
+{
+  "name": "Clock",
+  "author": "OrBeats, after EnderdracheLP",
+  "version": "1.0.1",
+  "description": "Shows the time, or how long you have been playing, in the menu and in songs: above, or on the floor.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/EnderdracheLP/ClockMod",
+  "orbeats": "0.10.0"
+}

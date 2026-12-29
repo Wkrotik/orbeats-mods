@@ -303,6 +303,7 @@ static void hk_setup(void *self, void *settings, void *back, bool paused, const 
 #undef X
         BS_FIELD(bool, settings, f_auto_restart) = false;  // a failed replay would start over for ever
         if ((g_filmed = orb_on(&video))) film_open();
+        else bs_log("video: Capture Gallery export is off for this replay");
     } else if (g_mode == RECORD) {
         strcpy(g_name, name);
         g_info = (struct replay){ .frames = 0 };
@@ -368,6 +369,7 @@ static void place(void *tr, const struct pose *at) { CALL(tr_place, void, (void 
 static void begin(void *manager) {
     g_manager = manager;
     g_transforms = first(manager, k_transforms);
+    BS_KEEP(g_manager), BS_KEEP(g_transforms);
     g_ghost[0] = g_ghost[1] = NULL;
     g_tries = g_mode == PLAY && view.now ? 600 : 0;
     if (!g_transforms) {

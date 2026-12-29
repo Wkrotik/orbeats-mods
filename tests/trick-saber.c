@@ -25,7 +25,15 @@ static float trigger(void *obj, int node, BsMethod *m) {
     return pressure[node - 4];
 }
 static int get_id(void *obj, BsMethod *m) { (void)m; return ((struct object *)obj)->id; }
-static bool enabled(void *obj, BsMethod *m) { (void)m; return bs_alive(obj); }
+static bool custom, refuse_required;
+static int hook_calls;
+static bool hook_test(const char *cls, const char *name, unsigned argc, void *hook, void **original) {
+    (void)argc; (void)hook; (void)original;
+    ++hook_calls;
+    return strcmp(cls, "SaberManager") || (strcmp(name, "OnDisable") && !refuse_required);
+}
+static bool enabled(void *obj, BsMethod *m) { (void)m; return bs_alive(obj) && !(custom && obj == &trail[0]); }
+static void quiet(const char *id, const char *line) { (void)id; (void)line; }
 static void *identity(void *obj) { return obj; }
 static void *tr(void *obj, BsMethod *m) { (void)m; return obj; }
 static void *parent(void *obj, void *type, bool inactive, BsMethod *m) {
@@ -64,6 +72,12 @@ static struct object make(int id) { return (struct object){ .alive = &manager, .
 int main(void) {
 #define BIND(name, fn) static void *code_##name = (void *)fn; m_##name = &code_##name
     BIND(frame, get_frame); BIND(delta, get_delta); BIND(id, get_id); BIND(trigger, trigger);
+    static const struct orb_api api = { .log = quiet, .hook = hook_test };
+    orb = &api;
+    assert(install_hooks() && hook_calls == 5);
+    refuse_required = true;
+    assert(!install_hooks());
+    BIND(descendant, parent);
     BIND(active, enabled); BIND(transform, tr); BIND(parent, parent); BIND(child, child); BIND(local, local); BIND(place, set);
 #undef BIND
 #define FIELD(id, member) f_##id = offsetof(struct object, member)
@@ -80,6 +94,7 @@ int main(void) {
     struct pose rest = { { .1f, .2f, .3f }, { 0, r, 0, r } };
     for (int i = 0; i < 2; i++) {
         root[i] = make(3+i), model[i] = make(5+i), trail[i] = make(7+i);
+        root[i].model = &model[i];
         model[i].pose = rest, model[i].parent = &root[i], model[i].trail = &trail[i];
         trail[i].model = &model[i], trail[i].saber = &root[i];
         for (int j = 0; j < 3; j++) blade[i][j] = make(10+i*3+j), blade[i][j].parent = &root[i];
@@ -97,7 +112,14 @@ int main(void) {
     assert(same(model[0].pose, rest) && !same(model[1].pose, rest));
     hk_disable(&trail[1], NULL);
     assert(disables == 1 && same(model[1].pose, rest));
-    trick.now = THROW;
+    analog.now = 1, left_spin.now = 3, right_spin.now = 5, pull.now = 1;
+    assert(rate(0, .5f) == -.25f && rate(1, 1) == 0);
+    pressure[0] = .3f, pressure[1] = 0, tick();
+    assert(hands[0].turns > .99f && hands[0].turns < 1);
+    pull.now = 2, tick();
+    assert(!hands[0].trail && same(model[0].pose, rest));
+    analog.now = left_spin.now = right_spin.now = pull.now = 0;
+    pressure[0] = 0, pressure[1] = 1, trick.now = THROW;
     for (int i = 0; i < 25; i++) tick();
     assert(fabsf(model[1].pose.p.x - .55f) < 1e-5f && fabsf(model[1].pose.p.z - rest.p.z) < 1e-5f);
     pressure[1] = 0, tick();
@@ -132,5 +154,15 @@ int main(void) {
     for (int i = 0; i < 3; i++) blade[0][i].parent = &model[0], tick(), blade[0][i].parent = &root[0];
     model[0].pose.q.w = NAN, tick();
     assert(!writes);
-    puts("independent triggers, bounded throw, restoration and unsafe hierarchies checked");
+    custom = true, model[0].pose = rest, trick.now = THROW;
+    frame++, hk_input(&helper, NULL), hk_sabers(&manager, NULL);
+    assert(writes == 1 && !same(model[0].pose, rest));  // No trail LateUpdate.
+    frame++, hk_sabers(&manager, NULL);
+    assert(writes == 2);
+    frame++, hk_sabers(&manager, NULL);
+    assert(same(model[0].pose, rest));  // Stale sample.
+    frame++, hk_input(&helper, NULL), hk_sabers(&manager, NULL);
+    o_manager_disable = disable, hk_manager_disable(&manager, NULL);
+    assert(same(model[0].pose, rest) && !hands[0].trail);
+    puts("independent triggers, disabled trails, bounded throw, restoration and unsafe hierarchies checked");
 }

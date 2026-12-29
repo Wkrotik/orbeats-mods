@@ -27,6 +27,22 @@ static bool start(void) {
         if (sceKernelGetModuleInfo(all[i], &info) != 0 || strncmp(info.name, "Il2CppUserAssemblies.prx", sizeof(info.name))) continue;
         if (!mods_install((uint64_t)info.segmentInfo[0].address, info.segmentInfo[0].size, orb->runtime, orb_log)) return false;
         if (!mods_verify()) { mods_remove(); orb_log("off: this version of the game has other names"); return false; }
+        // Optional: without them only the reflections in the floor are wrong.
+        f_mr_tr = orb->field("MirroredObstacleController", "_transform"), f_mr_followed = orb->field("MirroredObstacleController", "_followedTransform");
+        if (f_mr_tr < 0 || f_mr_followed < 0 || !orb->hook("MirroredObstacleController", "Mirror", 1, (void *)hk_WallMirror, (void **)&o_WallMirror)
+            || !orb->hook("MirroredObstacleController", "Update", 0, (void *)hk_WallMirrorUpdate, (void **)&o_WallMirrorUpdate)) orb_log("reflections of walls unavailable");
+        if (!orb->hook("MirroredGameNoteController", "Mirror", 1, (void *)hk_NoteMirror, (void **)&o_NoteMirror)) orb_log("reflections of notes unavailable");
+        // Also optional: without one of these, only what it is for is missing.
+        g_cut_event = orb->method("NoteController", "SendNoteWasCutEvent", 1);
+        if (!g_cut_event || !orb->hook("NoteController", "SendNoteWasCutEvent", 1, (void *)hk_CutEvent, (void **)&o_CutEvent)) g_cut_event = NULL, orb_log("linked notes unavailable");
+        g_cut_info = orb->method("NoteBasicCutInfoHelper", "GetBasicCutInfo", 12);
+        if (!g_cut_info || !orb->hook("GameNoteController", "HandleCut", 5, (void *)hk_HandleCut, (void **)&o_HandleCut)) orb_log("ignored bad cuts unavailable");
+        if (!orb->hook("NoteDebrisSpawner", "SpawnDebris", 11, (void *)hk_Debris, (void **)&o_Debris) || !orb->hook("BombExplosionEffect", "SpawnExplosion", 1, (void *)hk_Explosion, (void **)&o_Explosion) ||
+            !orb->hook("NoteCutCoreEffectsSpawner", "HandleNoteWasCut", 2, (void *)hk_CutEffects, (void **)&o_CutEffects)) orb_log("cuts without debris unavailable");
+        if (!orb->hook("LightSwitchEventEffect", "HandleColorBoostBeatmapEvent", 1, (void *)hk_LightBoost, (void **)&o_LightBoost)) orb_log("boost colours of single lights unavailable");
+        g_level_end = orb->hook("PauseController", "OnDestroy", 0, (void *)hk_LevelGone, (void **)&o_LevelGone);
+        if (!orb->hook("PauseController", "HandlePauseMenuManagerDidFinishResumeAnimation", 0, (void *)hk_Resumed, (void **)&o_Resumed) ||
+            !orb->hook("PauseController", "Pause", 0, (void *)hk_Pause, (void **)&o_Pause)) orb_log("pause not seen: moved hands stay moved");
         mods_allow(MAP_MOD);
         orbeats_map_mods_v1.works = MAP_MOD;
         return true;

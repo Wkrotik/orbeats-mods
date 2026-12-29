@@ -4,7 +4,7 @@
 //
 // These functions are not in any public documentation of Sony. Signatures and structures: fpPS4 (src/ps4_libscevideorecording.pas), Orbital
 // (tools/ida/db_types.json), shadPS4 (video_recording.h, content_export.h); no code is taken from them. HyperNfs' own replay plugin saved videos the same
-// way, and the numbers for the recorder are the ones it used. Not tested on a PS4 yet.
+// way, and the numbers for the recorder are the ones it used. On PS4 both loads returned 0 but the export symbols were missing.
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <stdatomic.h>
@@ -29,14 +29,43 @@ struct gallery {
     int (*copy)(int, const struct film_about *, const char *, char *, size_t);
 };
 
-// The system's list of modules does not have all of them, but their handles answer.
+// Loaded modules can have handles beyond the low range. Ask again after each
+// load; retain the low-handle fallback for modules omitted by the system list.
 static void *film_find(const char *name) {
+    OrbisKernelModule handles[256];
+    size_t count = 0;
+    if (!sceKernelGetModuleList(handles, 256, &count) && count <= 256) {
+        for (size_t i = 0; i < count; ++i) {
+            void *at = NULL;
+            if (!sceKernelDlsym(handles[i], name, &at) && at) return at;
+        }
+    }
     for (int h = 0; h < 1024; h++) {
         void *at = NULL;
         if (sceKernelDlsym(h, name, &at) == 0 && at) return at;
     }
-    bs_log("video: this PS4 has no %s", name);
+    bs_log("video: could not resolve %s", name);
     return NULL;
+}
+// A successful load isn't proof the expected library is visible to this game.
+// On failure report only the two relevant modules, not the whole process list.
+static void film_diagnose(void) {
+    OrbisKernelModule handles[256];
+    size_t count = 0, unreadable = 0;
+    int rc = sceKernelGetModuleList(handles, 256, &count);
+    if (rc || count > 256) {
+        bs_log("video: module list failed: %#x, count %zu", (unsigned)rc, count);
+        return;
+    }
+    bool gallery = false, recorder = false;
+    for (size_t i = 0; i < count; i++) {
+        OrbisKernelModuleInfo info = { .size = sizeof(info) };
+        if (sceKernelGetModuleInfo(handles[i], &info)) { ++unreadable; continue; }
+        info.name[sizeof(info.name) - 1] = 0;
+        if (strstr(info.name, "ContentExport")) gallery = true;
+        else if (strstr(info.name, "VideoRecording")) recorder = true;
+    }
+    bs_log("video: visible modules: ContentExport=%d VideoRecording=%d unreadable=%zu/%zu", gallery, recorder, unreadable, count);
 }
 static bool film_ok(const char *what, int code) {
     bs_log("video: %s: %#x", what, (unsigned)code);
@@ -62,7 +91,10 @@ static bool film_record(struct gallery *gallery) {
     if (!g_gallery_loaded) return false;
     *gallery = (struct gallery){ film_find("sceContentExportInit"), film_find("sceContentExportTerm"), film_find("sceContentExportStart"),
                                  film_find("sceContentExportFinish"), film_find("sceContentExportFromFile") };
-    if (!gallery->init || !gallery->term || !gallery->begin || !gallery->finish || !gallery->copy) return false;
+    if (!gallery->init || !gallery->term || !gallery->begin || !gallery->finish || !gallery->copy) {
+        film_diagnose();
+        return false;
+    }
     int (*need)(const struct film_param *) = film_find("sceVideoRecordingQueryMemSize2");
     int (*open)(const char *, const struct film_param *, void *, int) = film_find("sceVideoRecordingOpen2");
     int (*begin)(void) = film_find("sceVideoRecordingStart"), (*stop)(void) = film_find("sceVideoRecordingStop"), (*close)(int) = film_find("sceVideoRecordingClose");

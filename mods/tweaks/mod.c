@@ -4,7 +4,8 @@
 
 ORB_SWITCH(debris, "Hide note debris", true)
 ORB_SWITCH(burn_marks, "Hide burn marks on the floor", true)
-ORB_SWITCH(sparks, "Hide sparks of cut notes", false)
+// Preserve saved 0/1 values, reduce only the two emission counts, never gameplay.
+ORB_CHOICE(sparks, "Cut particles", 0, "Original", "Off", "Half", "Quarter", "Sparks only", "Explosions only")
 ORB_SWITCH(bombs, "Hide bomb explosions", false)
 ORB_SWITCH(scores, "Hide score numbers", false)
 ORB_SWITCH(clash, "Hide the clash of sabers", false)
@@ -22,7 +23,11 @@ static void hk_debris(void *self, int kind, struct vec3 point, struct vec3 norma
 static void (*o_sparks)(void *, struct vec3, struct vec3, struct vec3, float, struct vec3, struct color32, int, int, float, const void *);
 static void hk_sparks(void *self, struct vec3 point, struct vec3 normal, struct vec3 saber, float speed, struct vec3 move, struct color32 color, int sparkles, int explosions, float life,
                       const void *method) {
-    if (!orb_on(&sparks)) o_sparks(self, point, normal, saber, speed, move, color, sparkles, explosions, life, method);
+    if (sparks.now == 1) return;
+    int divisor = sparks.now == 2 ? 2 : sparks.now == 3 ? 4 : 1;
+    if (sparks.now == 4) explosions = 0;
+    if (sparks.now == 5) sparkles = 0;
+    o_sparks(self, point, normal, saber, speed, move, color, sparkles / divisor, explosions / divisor, life, method);
 }
 
 static void (*o_bomb)(void *, struct vec3, const void *);

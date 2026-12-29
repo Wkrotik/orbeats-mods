@@ -93,11 +93,24 @@ static void bs_pick_step(struct bs_pick *p, int direction) {
     if (i >= 0 && i < p->count) memcpy(p->now, p->file[i], BS_NAME); else memset(p->now, 0, BS_NAME);
 }
 
+static bool bs_pick_any(struct bs_pick *p, char out[BS_NAME]) {  // Any of the files. False when there is none.
+    list(p);
+    const int more = !p->more[0] ? 0 : p->more[1] ? 2 : 1;
+    if (p->count <= more) return false;
+    static uint64_t state;
+    state = (state ^ sceKernelGetProcessTime()) * 0x9E3779B97F4A7C15u + 1;  // Frames come at even times, so the clock alone would repeat itself.
+    for (uint64_t i = state >> 33;; i++) {
+        const char *one = p->file[i % (uint64_t)p->count];
+        if ((more > 0 && !strcmp(one, p->more[0])) || (more > 1 && !strcmp(one, p->more[1]))) continue;
+        memcpy(out, one, BS_NAME);
+        return true;
+    }
+}
+
 static void bs_pick_value(const struct bs_pick *p, char *out, size_t size) { snprintf(out, size, "%s", p->now[0] ? p->now : p->none); }
 
-static bool bs_picks_load(const char *path, struct bs_pick *a, struct bs_pick *b) {
-    char text[2 * BS_NAME + 2];
-    if (!bs_read_text(path, text, sizeof(text))) return false;
+// Two picks are two lines of a file. False when nothing was saved yet.
+static bool bs_two_lines(char *text, struct bs_pick *a, struct bs_pick *b) {
     char *second = strchr(text, '\n');
     if (!second) return false;
     *second++ = 0;
@@ -106,9 +119,23 @@ static bool bs_picks_load(const char *path, struct bs_pick *a, struct bs_pick *b
     if (strlen(second) < BS_NAME) strcpy(b->now, second);
     return true;
 }
+static bool bs_picks_load(const char *path, struct bs_pick *a, struct bs_pick *b) {
+    char text[2 * BS_NAME + 2];
+    return bs_read_text(path, text, sizeof(text)) && bs_two_lines(text, a, b);
+}
 static void bs_picks_save(const char *path, const struct bs_pick *a, const struct bs_pick *b) {
     char text[2 * BS_NAME + 3];
     snprintf(text, sizeof(text), "%s\n%s\n", a->now, b->now);
     bs_write_text(path, text);
+}
+// The same in the options of the player: a name such as "models.txt". Needs ORB_HAS(option_write).
+static bool bs_options_load(const char *name, struct bs_pick *a, struct bs_pick *b) {
+    char text[2 * BS_NAME + 2];
+    return orb->option_read(name, text, sizeof(text)) && bs_two_lines(text, a, b);
+}
+static void bs_options_save(const char *name, const struct bs_pick *a, const struct bs_pick *b) {
+    char text[2 * BS_NAME + 3];
+    snprintf(text, sizeof(text), "%s\n%s\n", a->now, b->now);
+    orb->option_write(name, text);
 }
 #pragma clang diagnostic pop

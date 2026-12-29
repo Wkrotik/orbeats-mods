@@ -34,6 +34,9 @@ static struct json_reader json;
 int main(int argc, char **argv) {
     struct board b;
     char text[400];
+    const struct board_row example = { .name = "Player", .accuracy = .875f, .pp = 125 };
+    board_text(text, sizeof text, &example, true);
+    assert(!strcmp(text, "Player 87.50% 125pp"));
     if (argc == 4) {
         for (int service = 0; service < 2; service++) for (int around = 0; around < 2; around++) {
             const struct board_reader r = { curl, NULL, body, &json };

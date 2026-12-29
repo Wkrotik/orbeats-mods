@@ -20,6 +20,13 @@
 
 static int g_logfd = -1;
 static unsigned g_logged;
+static int open_map_log(void) {
+    const char *path = "/data/orbeats/logs/map-mods.txt";
+    int r = sceKernelRename(path, "/data/orbeats/logs/map-mods-previous.txt");
+    // ENOENT on first launch. Never truncate a crash log if rotation failed.
+    if (r < 0 && r != (int)0x80020002) return -1;
+    return sceKernelOpen(path, 0x1 | 0x200 | 0x800, 0666);  // create exclusively
+}
 static OrbisPthreadMutex g_logmtx;
 
 __attribute__((format(printf, 1, 2))) static void slog(const char *fmt, ...) {
@@ -283,11 +290,18 @@ static void emit_jmp_abs(uint8_t *p, int *n, uint64_t to) {
     memcpy(p + *n, &to, 8); *n += 8;
 }
 
+// Another plugin was here first and left `jmp [rip+0]` with an address outside of the game, as every hook of GoldHEN and OrBeats does.
+static bool hooked_before(const uint8_t *fn) {
+    uint64_t to;
+    memcpy(&to, fn + 6, 8);
+    return !memcmp(fn, "\xFF\x25\0\0\0\0", 6) && to && to - g_base >= g_text_size;
+}
 static bool check_target(int i) {
     const struct target *t = &T[i];
     if (t->rva + 32 > g_text_size) return false;
     const uint8_t *fn = AT(t->rva);
     if (!t->explen || !memcmp(fn, t->exp, (size_t)t->explen)) return true;
+    if (hooked_before(fn)) { slog("%s belongs to another plugin, too: that one runs after ours", t->name); return true; }
     char hb[3 * 20 + 1];
     hexbytes(hb, fn, 20);
     slog("MISMATCH %s rva %#x: %s", t->name, t->rva, hb);
@@ -303,6 +317,15 @@ static int g_npatch;
 static int detour(int i, void *hook, void **orig) {
     uint8_t *fn = AT(T[i].rva);
     if (g_npatch >= T_COUNT) return 0;
+    if (hooked_before(fn)) {  // Its jump is replaced by ours, and what it led to is the original.
+        struct patch *to = &g_patch[g_npatch++];
+        int size = 0;
+        memcpy(orig, fn + 6, 8);
+        emit_jmp_abs(to->bytes, &size, (uint64_t)hook);
+        to->fn = fn, to->size = size;
+        memcpy(to->old, fn, (size_t)size);
+        return 1;
+    }
     if (!g_stub_page) {
         void *p = NULL;
         int r = sceKernelMmap(0, 0x4000, VM_PROT_ALL, 0x1000 | 0x2, -1, 0, &p);
@@ -423,6 +446,7 @@ static uint64_t g_ft_last, g_ft_window, g_ft_sum, g_ft_worst;
 static int g_ft_n, g_ft_12, g_ft_20, g_ft_40;
 static float g_song_len;
 static bool g_song_cleaned;
+static bool base_length(void);  // The map asks for the song's length (quest_more.c).
 static void hk_AtscUpdate(void *self, const MethodInfo *mi) {
     if (g_muted || !self) {
         g_ft_last = 0;
@@ -450,7 +474,7 @@ static void hk_AtscUpdate(void *self, const MethodInfo *mi) {
     float song_time = *(float *)((char *)self + OFF_ATSC_SONG_TIME);
     g_song_time = song_time;
     tk_frame();
-    if (g_song_len <= 0 && song_time > 1) {
+    if (g_song_len <= 0 && (song_time > 1 || base_length())) {
         Il2CppObject *len = call0(self, "get_songLength");
         g_song_len = len ? *(float *)((char *)len + 0x10) : -1;
         slog("song length %.1f s", (double)g_song_len);
@@ -499,28 +523,18 @@ static void hk_AtscUpdate(void *self, const MethodInfo *mi) {
 static const float kLane = 0.6f, kBaseY = 0.25f, kUpperY = 0.85f, kTopY = 1.45f, kObstYOffset = -0.15f;
 static unsigned g_me_notes, g_me_walls;
 
-static bool me_precise(int v) { return v >= 1000 || v <= -1000; }
-static bool me_layer_special(int v) { return v > 2 || v < 0; }
+#include "quest_mapping.h"
 // Sideways distance of a line from the centre, in metres.
 static float me_x(void *md, int line) {
-    float num = -(ME_I(md, MD_LINES) - 1) * 0.5f;
-    if (!me_precise(line)) return (num + line) * kLane;
-    if (line <= -1000) line += 2000;
-    return num + line * kLane / 1000;
+    return quest_line_x(line, ME_I(md, MD_LINES), kLane);
 }
 static float game_y(int layer) { return layer == 0 ? kBaseY : layer == 1 ? kUpperY : kTopY; }
 static float me_y(int layer) {
-    const float delta = kTopY - kUpperY;
-    if (me_precise(layer)) return kUpperY - delta - delta + layer * delta / 1000;
-    if (me_layer_special(layer)) return kUpperY - delta + layer * delta;
-    return game_y(layer);
+    return quest_layer_y(layer, kUpperY, kTopY, game_y(layer));
 }
 static float game_high(void *md, int layer) { return ME_F(md, layer == 0 ? MD_BASE_Y : layer == 1 ? MD_UPPER_Y : MD_TOP_Y); }
 static float me_high(void *md, int layer) {
-    float upper = ME_F(md, MD_UPPER_Y), delta = ME_F(md, MD_TOP_Y) - upper;
-    if (me_precise(layer)) return upper - delta - delta + layer * delta / 1000;
-    if (me_layer_special(layer)) return upper - delta + layer * delta;
-    return game_high(md, layer);
+    return quest_layer_y(layer, ME_F(md, MD_UPPER_Y), ME_F(md, MD_TOP_Y), game_high(md, layer));
 }
 
 typedef float *(*SpawnData_t)(float *ret, void *md, void *data, void *mi);
@@ -621,14 +635,14 @@ static float *hk_MeObstSpawn(float *ret, void *md, void *obst, void *mi) {
     int line = e->line, layer = e->layer, w = e->width, h = e->height;
     bool hs = me_precise(h);  // plain heights 1..5 are ordinary version 3 walls
     const float *right = &ME_F(md, MD_RIGHT);
-    float width = me_precise(w) ? ((w <= -1000 ? w + 2000 : w) - 1000) / 1000.0f * kLane : w * kLane;
+    float width = quest_wall_width(w, kLane);
     float x = me_x(md, line), y = ret[1];
     if (me_layer_special(layer)) {
         y = me_y(layer) + kObstYOffset + me_jump_offset_y(md);
         if (y < ME_F(md, MD_OBST_MIN_Y)) y = ME_F(md, MD_OBST_MIN_Y);
     }
     float height;
-    if (hs) height = (h <= -1000 ? (h + 2000) / 1000.0f : (h - 1000) / 1000.0f) * kLane;
+    if (hs) height = quest_precise_height(h, kLane);
     else { height = h * kLane; float room = ME_F(md, MD_OBST_TOP_Y) - y; if (height > room) height = room; }
     ret[0] = right[0] * x + (width - kLane) * 0.5f; ret[1] = y; ret[2] = right[2] * x; ret[3] = width; ret[4] = height;
     if (g_me_walls++ < 5) slog("ME wall: line %d layer %d width %d height %d -> x %.3f y %.3f w %.3f h %.3f", line, layer, w, h, ret[0], y, width, height);
@@ -645,7 +659,59 @@ static bool is_class(void *obj, const char *name, Il2CppClass **cache) {
     return true;
 }
 static Il2CppClass *g_k_note, *g_k_obst;
+struct nx_entry;
+static void nx_linked(void *self, void *data, const struct nx_entry *e);  // quest_more.c
+static void fog_track_frame(void), mat_track_frame(void), tk_parts_frame(void), more_reset(void), base_level(void *setup), base_frame(void);
+static void mat_track_add(void *mat, uint16_t track, uint8_t shader, uint8_t kw);
 #include "customdata.c"
+#include "quest_more.c"
+
+// ---- Reflections in the floor (Heck: MirroredObstacleNoodleTracker, MirroredNoteNoodleTracker)
+// The game copies only place and rotation of a wall or note to its reflection. As in the mod it also gets the size, and nothing is
+// reflected that is below the floor. In a map whose walls are all decoration there are no wall reflections at all, as on Quest.
+static int f_mr_tr = -1, f_mr_followed = -1;  // MirroredObstacleController._transform, _followedTransform
+static struct { const MethodInfo *m_pos, *m_scale; an_v3 (*pos)(void *, const MethodInfo *), (*scale)(void *, const MethodInfo *); } g_mr;
+static bool mr_ready(void *tr) {
+    if (g_mr.scale) return true;
+    Il2CppClass *k = p_object_get_class(tr);
+    g_mr.m_pos = p_class_get_method_from_name(k, "get_position", 0), g_mr.m_scale = p_class_get_method_from_name(k, "get_localScale", 0);
+    if (!g_mr.m_pos || !g_mr.m_scale) return false;
+    g_mr.pos = *(void *const *)g_mr.m_pos, g_mr.scale = *(void *const *)g_mr.m_scale;
+    return g_mr.pos && g_mr.scale;
+}
+static an_v3 mr_size(void *tr) { return g_mr.pos(tr, g_mr.m_pos).y < 0 ? (an_v3){ 0, 0, 0 } : g_mr.scale(tr, g_mr.m_scale); }
+static bool mr_same(an_v3 a, an_v3 b) { return a.x == b.x && a.y == b.y && a.z == b.z; }
+static void mr_wall_size(void *self) {
+    void *tr = *(void **)((char *)self + f_mr_tr), *followed = *(void **)((char *)self + f_mr_followed);
+    if (!tr || !followed || !an_transform_api(self) || !mr_ready(tr)) return;
+    const an_v3 size = g_pf_nohead ? (an_v3){ 0, 0, 0 } : mr_size(followed);
+    if (!mr_same(size, g_mr.scale(tr, g_mr.m_scale))) g_tr.set_scale(tr, size, g_tr.m_set_scale);
+}
+static void (*o_WallMirror)(void *, void *, const void *), (*o_WallMirrorUpdate)(void *, const void *), (*o_NoteMirror)(void *, void *, const void *);
+static void hk_WallMirror(void *self, void *wall, const void *method) {
+    o_WallMirror(self, wall, method);
+    if (self && wall && g_nx_noodle) mr_wall_size(self);
+}
+static void hk_WallMirrorUpdate(void *self, const void *method) {
+    if (self && g_nx_noodle && g_pf_nohead) return;  // It has no size, so its place doesn't matter.
+    o_WallMirrorUpdate(self, method);
+    if (self && g_nx_noodle) mr_wall_size(self);
+}
+static void hk_NoteMirror(void *self, void *note, const void *method) {
+    o_NoteMirror(self, note, method);
+    struct ds_note *n = self && note && g_nx_noodle ? (struct ds_note *)ds_find(note) : NULL;
+    if (n) n->mirror = self, n->mirrored = (an_v3){ -1, -1, -1 };
+}
+static void mr_note_frame(void *self) {
+    struct ds_note *n = o_NoteMirror ? (struct ds_note *)ds_find(self) : NULL;
+    if (!n || !n->mirror || !an_transform_api(self)) return;
+    void *tr = g_tr.get_tr(self, g_tr.m_get_tr);
+    if (!tr || !mr_ready(tr)) return;
+    const an_v3 size = mr_size(tr);
+    if (mr_same(size, n->mirrored)) return;
+    void *to = g_tr.get_tr(n->mirror, g_tr.m_get_tr);
+    if (to) g_tr.set_scale(to, size, g_tr.m_set_scale), n->mirrored = size;
+}
 
 // After the loader converted a note: keep grid values in the object, the real ones in the table.
 static void me_fix_note(void *note, int line, int layer, int dir, bool has_dir) {
@@ -660,8 +726,7 @@ static void me_fix_note(void *note, int line, int layer, int dir, bool has_dir) 
     } else me_tab_drop(note);  // An ordinary object can reuse the same address AND beat.
     if (!has_dir) return;
     // The game has a native angle offset per note: direction "down" plus the angle gives any cut angle.
-    if (dir >= 1000 && dir <= 1360) { ME_I(note, ND_CUTDIR) = 1; ME_F(note, ND_ANGLE) += 1000 - dir; }
-    else if (dir >= 2000 && dir <= 2360) { ME_I(note, ND_CUTDIR) = 8; ME_F(note, ND_ANGLE) += 2000 - dir; }
+    quest_cut(dir, &ME_I(note, ND_CUTDIR), &ME_F(note, ND_ANGLE));
 }
 typedef void *(*Convert_t)(void *self, void *save, void *mi);
 static Convert_t o_MeV2Note, o_MeV2Obst, o_MeV3Note, o_MeV3Bomb, o_MeV3Obst;
@@ -701,13 +766,7 @@ static void *hk_MeV2Obst(void *self, void *save, void *mi) {
     me_tab_touch();
     if (!r || !save || !is_class(r, "ObstacleData", &g_k_obst)) return r;
     int type = ME_I(save, NX_V2O_TYPE), layer = ME_I(r, OD_LAYER), height = ME_I(r, OD_HEIGHT);
-    if (!g_muted && type >= 1000 && type <= 4005000) {
-        int h, start = 0;
-        if (type >= 4001) { type -= 4001; h = type / 1000; start = type % 1000; }
-        else h = type - 1000;
-        height = (int)(h / 1000.0f * 5 * 1000 + 1000);
-        layer = (int)(start / 750.0f * 5 * 1000 + 1334);
-    }
+    if (!g_muted) quest_wall_v2(type, &layer, &height);
     me_fix_obst(r, ME_I(save, NX_V2O_LINE), layer, ME_I(save, NX_V2O_WIDTH), height);
     nx_converted(r, save);
     return r;
@@ -890,7 +949,7 @@ bool mods_install(uint64_t base, uint64_t size, void *(*symbol)(const char *name
 #undef HOOK
     };
     g_base = base, g_text_size = size;
-    if (scePthreadMutexInit(&g_logmtx, NULL, "orbeats_mods") >= 0) g_logfd = sceKernelOpen("/data/orbeats/logs/map-mods.txt", 0x1 | 0x200 | 0x400, 0666);
+    if (scePthreadMutexInit(&g_logmtx, NULL, "orbeats_mods") >= 0) g_logfd = open_map_log();
     for (size_t i = 0; i < N_API; i++)
         if (!(*g_api[i].fn = symbol(g_api[i].name))) {
             log("[MODS] off: a function of the game's runtime is missing");

@@ -42,7 +42,20 @@ int main(void) {
     assert(frame(1, 0) == 98.5f && frame(0, 0) < 0);
     clock_.time = 0, intro.now = 0, frame(0, 0), frame(0, 0);
     assert(frame(1, 0) < 0);
-    all.count = 0, intro.now = 1, hk_spawner(&spawner, NULL);
+    // A second level with two newly allocated controllers. Require a release,
+    // then accept a fresh press even though neither object existed last level.
+    intro.now = 1, hk_spawner(&spawner, NULL);
+    float replacement[2] = {1, 0};
+    jumped = -1;
+    for (int i = 0; i < 4; i++) {
+        replacement[0] = i == 2 ? 0 : 1;
+        hk_controller(&replacement[0], NULL), hk_controller(&replacement[1], NULL), hk_update(&clock_, NULL);
+        assert(jumped == (i == 3 ? 28 : -1));
+    }
+    gesture.now = 1, clock_.time = 0, hk_spawner(&spawner, NULL);
+    frame(0, 0), frame(0, 0);
+    assert(frame(0, 1) < 0 && frame(1, 0) < 0 && frame(1, 1) == 28);
+    all.count = 0, hk_spawner(&spawner, NULL);
     assert(g_first < 0 && (frame(0, 0), frame(0, 0), frame(1, 1)) < 0);
     all.count = 6, node[1].list = NULL, hk_spawner(&spawner, NULL);  // Not laid out as expected.
     assert(g_first < 0);

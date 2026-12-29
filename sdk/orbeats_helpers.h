@@ -56,6 +56,25 @@ static bool bs_runtime_ready(void) {
 }
 // A Unity object that the game has destroyed keeps its C# half, with an empty pointer.
 static inline bool bs_alive(void *obj) { return obj && BS_FIELD(void *, obj, 0x10); }
+// Say this after writing an object of the game to a variable of your own: a pointer, or a struct or array with some in it. The garbage collector does not look
+// there. Without it, the C# half of a button or a text can be thrown away although it is still on the screen, and the pointer then leads into something else.
+#define BS_KEEP(variable) bs_keep(&(variable), sizeof(variable))
+static void bs_keep(const void *variable, size_t size) {
+    enum { MOST = 64 };
+    static struct { const void *variable; void *copy; } kept[MOST];  // Each has an array of the game with the same content, which stays until the game ends.
+    const size_t n = size / sizeof(void *);
+    int i = 0;
+    while (i < MOST && kept[i].variable && kept[i].variable != variable) i++;
+    if (i == MOST) { bs_log("no room to keep an object"); return; }
+    if (!kept[i].variable) {
+        kept[i].copy = il2cpp_array_new(bs_class("System.Object"), n), kept[i].variable = variable;
+        il2cpp_gchandle_new(kept[i].copy, false);
+    }
+    for (size_t k = 0; k < n; k++) {
+        void *now = ((void *const *)variable)[k], **slot = &BS_FIELD(void *, kept[i].copy, 0x20 + 8 * k);
+        if (*slot != now) il2cpp_gc_wbarrier_set_field(kept[i].copy, slot, now);
+    }
+}
 // Puts an object into a field of another object. The garbage collector has to hear of it.
 #define BS_SET(obj, offset, value) il2cpp_gc_wbarrier_set_field(obj, &BS_FIELD(void *, obj, offset), value)
 #define BS_SET_ITEM(array, i, value) BS_SET(array, 0x20 + 8 * (size_t)(i), value)

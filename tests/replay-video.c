@@ -60,7 +60,7 @@ static const struct { const char *name; void *at; } SYMBOL[] = {
     { "sceContentExportFromFile", (void *)s_copy }, { "sceContentExportFinish", (void *)s_finish }, { "sceContentExportTerm", (void *)s_term }, { "sceKernelSendNotificationRequest", (void *)s_tell } };
 enum { SYMBOLS = sizeof(SYMBOL) / sizeof(*SYMBOL) };
 static void *symbol(int module, const char *name) {
-    for (int i = 0; i < SYMBOLS; i++) if (module == 40 + i && !strcmp(SYMBOL[i].name, name) && strcmp(missing, name)) return SYMBOL[i].at;
+    for (int i = 0; i < SYMBOLS; i++) if (module == (i == 0 && listed_module ? listed_module : 40 + i) && !strcmp(SYMBOL[i].name, name) && strcmp(missing, name)) return SYMBOL[i].at;
     return NULL;
 }
 
@@ -134,9 +134,21 @@ static void files(void) {
     g_frames = NULL;
 }
 
+// Enough of the game for BS_KEEP.
+static void *class_named(const char *path) { return (void *)path; }
+static void *array_new(BsClass *cls, uintptr_t n) { static char room[4][0x100]; static int used; (void)cls; return assert(used < 4 && n < 20), room[used++]; }
+static uint32_t handle_new(void *object, bool pinned) { (void)object, (void)pinned; return 1; }
+static void set_field(void *object, void **slot, void *value) { (void)object; *slot = value; }
+
 int main(void) {
-    static const struct orb_api api = { .size = sizeof(api), .log = log_ };
+    static const struct orb_api api = { .size = sizeof(api), .log = log_, .class_named = class_named };
     orb = &api, module_symbol = symbol;
+    il2cpp_array_new = array_new, il2cpp_gchandle_new = handle_new, il2cpp_gc_wbarrier_set_field = set_field;
+    listed_module = 4097;
+    CHECK(film_find(SYMBOL[0].name) == SYMBOL[0].at);
+    film_diagnose();
+    CHECK(strstr(journal, "ContentExport=0 VideoRecording=0 unreadable=1/1"));
+    listed_module = 0;
     assert(mkdtemp(disk) && !mkdir(on_disk("/av_contents"), 0700) && !mkdir(on_disk("/av_contents/content_tmp"), 0700));
 
     CHECK(!video.now);
@@ -153,7 +165,8 @@ int main(void) {
     for (int i = 0; i < SYMBOLS; i++) {  // Without one of the functions.
         reset(), strcpy(missing, SYMBOL[i].name), whole();
         const bool tells = i != SYMBOLS - 1;
-        CHECK(strstr(journal, "this PS4 has no ") && strstr(journal, SYMBOL[i].name) && (tells ? strstr(told, "could not be saved") != NULL : !told[0]));
+        CHECK(strstr(journal, "could not resolve ") && strstr(journal, SYMBOL[i].name) && (tells ? strstr(told, "could not be saved") != NULL : !told[0]));
+        if (strstr(missing, "sceContentExport")) CHECK(strstr(journal, "video: module list failed:"));
         CHECK(!tells || !strstr(calls, "open"));
         CHECK(!strstr(calls, "open") || strstr(calls, "close") || strstr(calls, "discard"));
     }

@@ -38,10 +38,21 @@ static inline int sceKernelOpen(const char *path, int flags, int mode) {
 }
 static inline int64_t sceKernelRead(int fd, void *to, size_t n) { return read(fd, to, n); }
 static inline int64_t sceKernelWrite(int fd, const void *from, size_t n) { return write(fd, from, n < 5000 ? n : 5000); }  // Not all at once.
+static inline int64_t sceKernelLseek(int fd, int64_t offset, int from) { return lseek(fd, offset, from); }
 static inline int sceKernelClose(int fd) { return sce(close(fd)); }
 static inline int sceKernelFchmod(int fd, int mode) { return sce(fchmod(fd, (mode_t)mode)); }
 static inline int sceKernelChmod(const char *path, int mode) { return sce(chmod(on_disk(path), (mode_t)mode)); }
 static inline int sceKernelMkdir(const char *path, int mode) { return sce(mkdir(on_disk(path), (mode_t)mode)); }
+typedef struct stat OrbisKernelStat;
+static inline int sceKernelStat(const char *path, OrbisKernelStat *out) {  // In the PS4's form: the times, then the size.
+    struct stat s;
+    int64_t *to = (int64_t *)out;
+    if (stat(on_disk(path), &s) < 0) return sce(-1);
+    return to[5] = s.st_mtim.tv_sec, to[6] = s.st_mtim.tv_nsec, to[9] = s.st_size, 0;
+}
+static int64_t date_now;  // 0: the real one.
+static inline int sceKernelClockGettime(int clock, struct timespec *out) { const int r = clock_gettime(clock ? CLOCK_MONOTONIC : CLOCK_REALTIME, out); if (date_now) out->tv_sec = date_now; return r; }
+static inline const char *sceKernelGetFsSandboxRandomWord(void) { return "abcdef"; }
 static inline int sceKernelUnlink(const char *path) { return sce(unlink(on_disk(path))); }
 static inline int sceKernelRename(const char *a, const char *b) { return sce(rename(on_disk(a), on_disk(b))); }
 static inline int sceKernelGetdents(int fd, char *to, int size) {  // One entry a call, in the PS4's form.
@@ -67,7 +78,12 @@ static inline int sceKernelDlsym(int module, const char *name, void **out) {
     void *at = module_symbol ? module_symbol(module, name) : NULL;
     return at ? *out = at, 0 : (int)0x80020003;
 }
-static inline int sceKernelGetModuleList(OrbisKernelModule *out, size_t most, size_t *n) { (void)out, (void)most; return *n = 0, -1; }
+static int listed_module;
+static inline int sceKernelGetModuleList(OrbisKernelModule *out, size_t most, size_t *n) {
+    if (!listed_module || !most) return *n = 0, -1;
+    out[0] = listed_module, *n = 1;
+    return 0;
+}
 static inline int sceKernelGetModuleInfo(OrbisKernelModule module, OrbisKernelModuleInfo *info) { (void)module, (void)info; return -1; }
 static _Atomic uint32_t last_sleep;
 static inline int sceKernelUsleep(uint32_t us) { last_sleep = us; return usleep(us < 1000 ? us : 1000); }

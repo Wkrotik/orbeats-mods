@@ -1,0 +1,9 @@
+{
+  "name": "HitScoreVisualizer",
+  "author": "Eris and contributors / OrBeats",
+  "version": "1.0.0",
+  "description": "Colours the score of each cut and shows what was good about it, with texts for misses and bad cuts. Reads the files made for the PC mod: copy them to /data/orbeats/hit-scores and choose one on the Mods page.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/ErisApps/HitScoreVisualizer",
+  "orbeats": "0.23.0"
+}

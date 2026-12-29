@@ -1,0 +1,9 @@
+{
+  "name": "Score Percentage",
+  "author": "OrBeats, after Royston1999",
+  "version": "1.0.2",
+  "description": "Shows how much of the possible score you got, after a song and in the song selection, and how far you are from your best: score, percentage and mistakes. Mistakes are compared from the first best score you set with this mod.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Royston1999/ScorePercentage-Quest",
+  "orbeats": "0.23.0"
+}

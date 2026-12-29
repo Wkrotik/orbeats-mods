@@ -1,0 +1,9 @@
+{
+  "name": "SongChartVisualizer",
+  "author": "Shoko84 / OrBeats",
+  "version": "1.0.2",
+  "description": "A chart of how many notes per second a song has, where you are in it, and a word before the hardest part.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Shoko84/SongChartVisualizer",
+  "orbeats": "0.10.0"
+}

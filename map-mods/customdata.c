@@ -27,13 +27,17 @@ enum { NX_F_POSX = 1 << 0, NX_F_POSY = 1 << 1, NX_F_W = 1 << 2, NX_F_H = 1 << 3,
        NX_F_FAKE = 1 << 5, NX_F_UNINT = 1 << 6, NX_F_GRAV = 1 << 7, NX_F_LOOK = 1 << 8, NX_F_FLIPX = 1 << 9,
        NX_F_FLIPY = 1 << 10, NX_F_CUT = 1 << 11, NX_F_ROTY = 1 << 12, NX_F_ROT3 = 1 << 13, NX_F_LROT = 1 << 14,
        NX_F_NJS = 1 << 15, NX_F_OFFSET = 1 << 16, NX_F_TRACK = 1 << 17, NX_F_ANIM = 1 << 18, NX_F_COLOR = 1 << 19,
-       NX_F_NOSPAWNFX = 1 << 20, NX_F_TAIL = 1 << 21 };  // TAIL: an arc or chain gives its end a position
+       NX_F_NOSPAWNFX = 1 << 20, NX_F_TAIL = 1 << 21,
+       NX_F_ANYWAY = 1 << 22, NX_F_ANYSPEED = 1 << 23, NX_F_ANYSABER = 1 << 24,  // a cut that is wrong in this way does nothing
+       NX_F_NODEBRIS = 1 << 25, NX_F_LINK = 1 << 26, NX_F_SIZE = 1 << 27 };  // TAIL: an arc or chain gives its end a position
 // Walls the player cannot touch (fake or not interactable). When every wall of the level is one, the game's check
 // of the head against the walls has nothing to find and is skipped (0.3-0.7 ms per frame with 500 walls alive).
 static unsigned g_pf_nghost;
 static bool g_pf_nohead;
 // What the hooks of the running level need (the rest is written into the object when it is converted).
-#define NX_F_TABLE (NX_F_LEN | NX_F_TAIL | NX_F_POSX | NX_F_POSY | NX_F_W | NX_F_H | NX_F_FAKE | NX_F_UNINT | NX_F_GRAV | NX_F_LOOK | NX_F_FLIPX | NX_F_FLIPY | NX_F_COLOR | NX_F_NOSPAWNFX | NX_F_NJS | NX_F_OFFSET | NX_F_ROT3 | NX_F_LROT | NX_F_ANIM | NX_F_TRACK)
+#define NX_F_TABLE (NX_F_LEN | NX_F_TAIL | NX_F_POSX | NX_F_POSY | NX_F_W | NX_F_H | NX_F_FAKE | NX_F_UNINT | NX_F_GRAV | NX_F_LOOK | NX_F_FLIPX | NX_F_FLIPY | NX_F_COLOR | NX_F_NOSPAWNFX | NX_F_NJS | NX_F_OFFSET | NX_F_ROT3 | NX_F_LROT | NX_F_ANIM | NX_F_TRACK | \
+                    NX_F_ANYWAY | NX_F_ANYSPEED | NX_F_ANYSABER | NX_F_NODEBRIS | NX_F_LINK | NX_F_SIZE)
+#define NX_F_CHROMA (NX_F_COLOR | NX_F_NOSPAWNFX | NX_F_NODEBRIS)  // of the mod Chroma; everything else is of Noodle Extensions
 
 // ---------------------------------------------------------------- JSON
 // A scanner, not a tree: a Noodle map can be many megabytes and hold a hundred thousand walls.
@@ -123,14 +127,17 @@ static const char *nx_floats(const char *p, float *out, int max, unsigned *mask)
 // ---- Noodle Extensions: path animation of one object (`_animation` in its custom data) ----
 // Each property is a list of points [values..., time, "easing"]; time runs from 0 (the object starts its jump) through
 // 0.5 (it reaches the player) to 1 (end of its flight). Kept for the running level in two growing arrays.
-// NOT DONE: colour, interactable, time.
-enum { AN_DEFPOS, AN_POS, AN_LROT, AN_ROT, AN_SCALE, AN_DISSOLVE, AN_DISSOLVE_ARROW, AN_COLOR,
+// AN_WPOS, AN_LPOS, AN_WROT: `position`, `localPosition` and `rotation` of scenery, parents and the player. Version 2 has only `_localPosition` of
+// these; its `_position` and `_rotation` are the same properties as those of notes.
+enum { AN_DEFPOS, AN_POS, AN_LROT, AN_ROT, AN_SCALE, AN_WPOS, AN_LPOS, AN_WROT, AN_DISSOLVE, AN_DISSOLVE_ARROW, AN_CUT, AN_TIME, AN_COLOR,
        // values of components (AnimateComponent): fog attenuation, offset, start y, height; tube light alpha, fog intensity
        AN_FOG_ATT, AN_FOG_OFF, AN_FOG_Y, AN_FOG_H, AN_TUBE_ALPHA, AN_TUBE_FOG, AN_PROPS };
 enum { AN_NAMED = AN_COLOR + 1 };  // the properties an `_animation` object names directly
-struct an_pt { float v[4], t; uint8_t ease, spline; };  // spline: the piece that ends at this point is a Catmull-Rom curve
+struct an_pt { float v[4], t; uint8_t ease, spline, hsv, live; };  // live: how many parts pv_eval works out from what v names (base_values.h)
+// spline: the piece that ends at this point is a Catmull-Rom curve
 // hint: the point the last evaluation ended at, per property. Time runs forward, so the next evaluation is nearly
 // always in the same or the next segment, and the search over the points (far apart in memory) is not needed.
+enum { AN_CLEAR = 0xFFFFFFFFu };  // first, with count 0: `null`, which takes the property away from the track
 struct an_obj { uint32_t first[AN_PROPS]; uint32_t count[AN_PROPS]; uint16_t hint[AN_PROPS]; };
 // The points live in blocks mapped from the system (the plugin's heap refused one array of several megabytes).
 // The points of one property are always inside one block. Blocks are kept for the next level.
@@ -194,6 +201,7 @@ static bool an_add(const struct an_pt *a, uint32_t *first, uint32_t *count) {
 }
 static struct an_obj *g_an_objs; static uint32_t g_an_nobjs, g_an_capobjs;
 static unsigned g_an_named, g_an_splines, g_an_full;
+static bool g_an_cuts;  // something animates `interactable`
 static const char *g_nx_why = "";  // why the last parse failed, when the reason is not the text itself
 static const char *g_nx_where;      // the last object or event the parser started
 // The mapped text of the map being parsed, and how much of its start went back to the system.
@@ -206,68 +214,36 @@ static void nx_text_release(const char *upto) {
     sceKernelMunmap(g_txt.base + g_txt.released, off - g_txt.released);
     g_txt.released = off;
 }
-static const char *const an_ease_names[] = { "easeLinear", "easeStep", "easeInQuad", "easeOutQuad", "easeInOutQuad", "easeInCubic",
-    "easeOutCubic", "easeInOutCubic", "easeInQuart", "easeOutQuart", "easeInOutQuart", "easeInQuint", "easeOutQuint", "easeInOutQuint",
-    "easeInSine", "easeOutSine", "easeInOutSine", "easeInExpo", "easeOutExpo", "easeInOutExpo", "easeInCirc", "easeOutCirc",
-    "easeInOutCirc", "easeInBack", "easeOutBack", "easeInOutBack", "easeInElastic", "easeOutElastic", "easeInOutElastic",
-    "easeInBounce", "easeOutBounce", "easeInOutBounce" };
-static float an_bounce(float t) {
-    if (t < 1 / 2.75f) return 7.5625f * t * t;
-    if (t < 2 / 2.75f) { t -= 1.5f / 2.75f; return 7.5625f * t * t + 0.75f; }
-    if (t < 2.5f / 2.75f) { t -= 2.25f / 2.75f; return 7.5625f * t * t + 0.9375f; }
-    t -= 2.625f / 2.75f; return 7.5625f * t * t + 0.984375f;
-}
-static float an_ease(int id, float t) {
-    const float PI = 3.14159265f, c1 = 1.70158f, c2 = c1 * 1.525f, c3 = c1 + 1;
-    float u = 1 - t;
-    switch (id) {
-    case 1: return t >= 1 ? 1 : 0;
-    case 2: return t * t;
-    case 3: return 1 - u * u;
-    case 4: return t < 0.5f ? 2 * t * t : 1 - 2 * u * u;
-    case 5: return t * t * t;
-    case 6: return 1 - u * u * u;
-    case 7: return t < 0.5f ? 4 * t * t * t : 1 - 4 * u * u * u;
-    case 8: return t * t * t * t;
-    case 9: return 1 - u * u * u * u;
-    case 10: return t < 0.5f ? 8 * t * t * t * t : 1 - 8 * u * u * u * u;
-    case 11: return t * t * t * t * t;
-    case 12: return 1 - u * u * u * u * u;
-    case 13: return t < 0.5f ? 16 * t * t * t * t * t : 1 - 16 * u * u * u * u * u;
-    case 14: return 1 - cosf(t * PI / 2);
-    case 15: return sinf(t * PI / 2);
-    case 16: return -(cosf(PI * t) - 1) / 2;
-    case 17: return t <= 0 ? 0 : powf(2, 10 * t - 10);
-    case 18: return t >= 1 ? 1 : 1 - powf(2, -10 * t);
-    case 19: return t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5f ? powf(2, 20 * t - 10) / 2 : (2 - powf(2, -20 * t + 10)) / 2;
-    case 20: return 1 - sqrtf(1 - t * t);
-    case 21: return sqrtf(1 - u * u);
-    case 22: return t < 0.5f ? (1 - sqrtf(1 - 4 * t * t)) / 2 : (sqrtf(1 - 4 * u * u) + 1) / 2;
-    case 23: return c3 * t * t * t - c1 * t * t;
-    case 24: return 1 - c3 * u * u * u + c1 * u * u;
-    case 25: return t < 0.5f ? (4 * t * t * ((c2 + 1) * 2 * t - c2)) / 2 : (4 * u * u * ((c2 + 1) * (2 * t - 2) + c2) + 2) / 2;
-    case 26: return t <= 0 ? 0 : t >= 1 ? 1 : -powf(2, 10 * t - 10) * sinf((t * 10 - 10.75f) * (2 * PI / 3));
-    case 27: return t <= 0 ? 0 : t >= 1 ? 1 : powf(2, -10 * t) * sinf((t * 10 - 0.75f) * (2 * PI / 3)) + 1;
-    case 28: return t <= 0 ? 0 : t >= 1 ? 1 : t < 0.5f ? -(powf(2, 20 * t - 10) * sinf((20 * t - 11.125f) * (2 * PI / 4.5f))) / 2
-                                                      : (powf(2, -20 * t + 10) * sinf((20 * t - 11.125f) * (2 * PI / 4.5f))) / 2 + 1;
-    case 29: return 1 - an_bounce(u);
-    case 30: return an_bounce(t);
-    case 31: return t < 0.5f ? (1 - an_bounce(1 - 2 * t)) / 2 : (1 + an_bounce(2 * t - 1)) / 2;
-    default: return t;
-    }
-}
+#include "quest_animation.h"
+#include "track_color.h"
 // Named point definitions of the map. A property that names one keeps the name's number; it is looked up when the
 // property is used, so the definitions may stand anywhere in the file.
-enum { PD_MAX = 512, PD_NAME = 48, PD_REF = 0x80000000u };
-static struct { char name[PD_NAME]; uint32_t first, count; } g_pd[PD_MAX];
+enum { PD_MAX = 4096, PD_REF = 0x80000000u };
+static struct { uint64_t name; uint32_t first, count; } g_pd[PD_MAX];
+// Names are kept as numbers: 64 bits of FNV-1a, never 0. Large maps have thousands of them, so they are looked up in a table.
+enum { NAME_SLOTS = 8192 };
+static uint64_t name_hash(const char *name, int len) {
+    uint64_t h = 0xCBF29CE484222325u;
+    for (int i = 0; i < len; i++) h = (h ^ (uint8_t)name[i]) * 0x100000001B3u;
+    return h ? h : 1;
+}
+static uint16_t *name_slot(uint16_t slots[NAME_SLOTS], const uint64_t *names, size_t step, uint64_t h) {  // Of this name, or the free one for it. A slot is the number of the name, from 1.
+    unsigned i = (unsigned)(h ^ h >> 29) & (NAME_SLOTS - 1);
+    while (slots[i] && *(const uint64_t *)((const char *)names + (size_t)(slots[i] - 1) * step) != h) i = (i + 1) & (NAME_SLOTS - 1);
+    return &slots[i];
+}
+static uint16_t g_pd_slots[NAME_SLOTS];
 static unsigned g_pd_n, g_pd_defined;
 static uint32_t pd_id(const char *name, int len) {  // 1-based; 0: no room
-    if (len <= 0 || len >= PD_NAME) return 0;
-    for (unsigned i = 0; i < g_pd_n; i++) if (!g_pd[i].name[len] && !memcmp(g_pd[i].name, name, len)) return i + 1;
-    if (g_pd_n == PD_MAX) return 0;
-    memset(&g_pd[g_pd_n], 0, sizeof(g_pd[0])); memcpy(g_pd[g_pd_n].name, name, len);
-    return ++g_pd_n;
+    if (len <= 0) return 0;
+    if (!g_pd_n) memset(g_pd_slots, 0, sizeof(g_pd_slots));
+    const uint64_t h = name_hash(name, len);
+    uint16_t *slot = name_slot(g_pd_slots, &g_pd[0].name, sizeof(g_pd[0]), h);
+    if (*slot || g_pd_n == PD_MAX) return *slot;
+    memset(&g_pd[g_pd_n], 0, sizeof(g_pd[0])); g_pd[g_pd_n].name = h;
+    return *slot = (uint16_t)++g_pd_n;
 }
+#include "base_values.h"
 // One property: [[v.., t, "easing"], ...], or one point [v..], or the name of a point definition.
 // dims: how many values a point has; 0: find out from the point (a definition does not say what it is for).
 static const char *an_parse_prop(const char *p, int dims, uint32_t *first, uint32_t *count) {
@@ -291,12 +267,15 @@ static const char *an_parse_prop(const char *p, int dims, uint32_t *first, uint3
         if (*pt == '[') {
             struct nx_it e = { pt + 1, false };
             int n = 0; float nums[6] = { 0, 0, 0, 0, 0, 0 };
+            bool calculated = false;
             while (nx_elem(&e)) {
+                if (*e.p == '[' || !strncmp(e.p, "\"base", 5)) calculated = true;
                 if (*e.p == '"') {
                     const char *end = nx_str_end(e.p);
                     if (!end) return NULL;
                     int len = (int)(end - e.p) - 2;
-                    if (len > 6 && !memcmp(e.p + 1, "spline", 6)) { g_an_splines++; a.spline = 1; }
+                    if (nx_key(e.p + 1, len, "lerpHSV")) a.hsv = 1;
+                    else if (nx_key(e.p + 1, len, "splineCatmullRom")) { g_an_splines++; a.spline = 1; }
                     else for (unsigned i = 0; i < sizeof(an_ease_names) / sizeof(*an_ease_names); i++)
                         if (nx_key(e.p + 1, len, an_ease_names[i])) a.ease = (uint8_t)i;
                     e.p = end;
@@ -310,6 +289,7 @@ static const char *an_parse_prop(const char *p, int dims, uint32_t *first, uint3
             int d = dims ? dims : n <= 2 ? 1 : n >= 5 ? 4 : 3;
             for (int i = 0; i < d && i < 4; i++) a.v[i] = nums[i];
             a.t = n > d ? nums[d] : 0;
+            if (calculated && !pv_point(pt, dims, &a)) return NULL;
             if (!an_add(&a, first, count)) { g_an_full++; }
             if (flat) return e.p;
             it.p = e.p;
@@ -319,8 +299,8 @@ static const char *an_parse_prop(const char *p, int dims, uint32_t *first, uint3
 }
 // The `_animation` object. Returns the index of the stored object + 1 in *out (0: nothing usable).
 static const char *an_parse(const char *p, bool v2, uint32_t *out) {
-    static const char *const k2[AN_NAMED] = { "_definitePosition", "_position", "_localRotation", "_rotation", "_scale", "_dissolve", "_dissolveArrow", "_color" };
-    static const char *const k3[AN_NAMED] = { "definitePosition", "offsetPosition", "localRotation", "offsetWorldRotation", "scale", "dissolve", "dissolveArrow", "color" };
+    static const char *const k2[AN_NAMED] = { "_definitePosition", "_position", "_localRotation", "_rotation", "_scale", NULL, "_localPosition", NULL, "_dissolve", "_dissolveArrow", "_interactable", "_time", "_color" };
+    static const char *const k3[AN_NAMED] = { "definitePosition", "offsetPosition", "localRotation", "offsetWorldRotation", "scale", "position", "localPosition", "rotation", "dissolve", "dissolveArrow", "interactable", "time", "color" };
     *out = 0;
     if (*p != '{') return nx_skip(p);
     struct an_obj o; memset(&o, 0, sizeof(o));
@@ -329,7 +309,9 @@ static const char *an_parse(const char *p, bool v2, uint32_t *out) {
     const char *k; int kl;
     while (nx_member(&it, &k, &kl)) {
         int prop = -1;
-        for (int i = 0; i < AN_NAMED; i++) if (nx_key(k, kl, v2 ? k2[i] : k3[i])) prop = i;
+        for (int i = 0; i < AN_NAMED; i++) if ((v2 ? k2[i] : k3[i]) && nx_key(k, kl, v2 ? k2[i] : k3[i])) prop = i;
+        // The fog of version 2 (AssignFogTrack) is animated by properties of the track.
+        if (v2 && prop < 0 && g_nx_chroma) prop = nx_key(k, kl, "_attenuation") ? AN_FOG_ATT : nx_key(k, kl, "_offset") ? AN_FOG_OFF : nx_key(k, kl, "_startY") ? AN_FOG_Y : nx_key(k, kl, "_height") ? AN_FOG_H : -1;
         // AnimateComponent: { "BloomFogEnvironment": { "attenuation": points, ... }, "TubeBloomPrePassLight": { ... } }
         bool fog = !v2 && nx_key(k, kl, "BloomFogEnvironment"), tube = !v2 && nx_key(k, kl, "TubeBloomPrePassLight");
         if (!g_nx_chroma && (fog || tube || prop == AN_COLOR)) { it.p = nx_skip(it.p); if (!it.p) return NULL; continue; }
@@ -347,9 +329,10 @@ static const char *an_parse(const char *p, bool v2, uint32_t *out) {
             if (c.fail) return NULL;
             it.p = c.p; continue;
         }
-        // version 3 names for objects of the environment on a track
-        if (!v2 && prop < 0) prop = nx_key(k, kl, "position") || nx_key(k, kl, "localPosition") ? AN_POS : nx_key(k, kl, "rotation") ? AN_ROT : -1;
+        if (!v2 && prop < 0 && nx_key(k, kl, "worldRotation")) prop = AN_ROT;  // of AssignTrackParent
         if (prop < 0) { it.p = nx_skip(it.p); continue; }
+        if (!strncmp(it.p, "null", 4)) { o.first[prop] = AN_CLEAR, o.count[prop] = 0, it.p += 4, any = true; continue; }
+        if (prop == AN_CUT) g_an_cuts = true;
         it.p = an_parse_prop(it.p, prop == AN_COLOR ? 4 : prop >= AN_DISSOLVE ? 1 : 3, &o.first[prop], &o.count[prop]);
         if (!it.p) return NULL;
         if (o.count[prop]) any = true;
@@ -381,7 +364,7 @@ static bool an_max_scale(uint32_t anim, float *m) {
     }
     if (!n || first + n > g_an_npts) return false;
     m[0] = m[1] = m[2] = 0;
-    for (uint32_t i = 0; i < n; i++) { const struct an_pt *p = an_pt_at(first + i); for (int k = 0; k < 3; k++) if (fabsf(p->v[k]) > m[k]) m[k] = fabsf(p->v[k]); }
+    for (uint32_t i = 0; i < n; i++) { const struct an_pt *p = an_pt_at(first + i); if (p->live) return false; for (int k = 0; k < 3; k++) if (fabsf(p->v[k]) > m[k]) m[k] = fabsf(p->v[k]); }
     return true;
 }
 // The value of one property at time t (0..1). Rotations are interpolated by the caller (quat: out is a quaternion).
@@ -398,6 +381,7 @@ static bool an_eval(uint32_t anim, int prop, float t, bool quat, float *out) {
     if (!n || first + n > g_an_npts) return false;
     const struct an_pt *p = an_pt_at(first);
     uint32_t i = 0;
+    float r0[4], r1[4], r2[4], r3[4];
     int nd = prop == AN_COLOR ? 4 : 3;  // a colour has four parts; the caller gives room for four
     if (t <= p[0].t || n == 1) i = 0;
     else if (t >= p[n - 1].t) i = n - 1;
@@ -411,7 +395,7 @@ static bool an_eval(uint32_t anim, int prop, float t, bool quat, float *out) {
         float span = p[hi].t - p[lo].t, f = span > 0 ? (t - p[lo].t) / span : 1;
         f = an_ease(p[hi].ease, f);
         if (quat) {
-            float a[4], b[4]; nx_quat_euler(p[lo].v, a); nx_quat_euler(p[hi].v, b);
+            float a[4], b[4]; nx_quat_euler(pt_values(&p[lo], r0), a); nx_quat_euler(pt_values(&p[hi], r1), b);
             float dot = a[0] * b[0] + a[1] * b[1] + a[2] * b[2] + a[3] * b[3];
             if (dot < 0) { dot = -dot; for (int k = 0; k < 4; k++) b[k] = -b[k]; }
             float wa = 1 - f, wb = f;
@@ -420,16 +404,22 @@ static bool an_eval(uint32_t anim, int prop, float t, bool quat, float *out) {
             for (int k = 0; k < 4; k++) { out[k] = a[k] * wa + b[k] * wb; len += out[k] * out[k]; }
             len = len > 0 ? 1 / sqrtf(len) : 1;
             for (int k = 0; k < 4; k++) out[k] *= len;
-        } else if (p[hi].spline) {  // as in the mod: neighbours as control points, the ends repeated
-            const float *p0 = p[lo ? lo - 1 : lo].v, *p1 = p[lo].v, *p2 = p[hi].v, *p3 = p[hi + 1 < n ? hi + 1 : hi].v;
+        } else if (prop == AN_COLOR && p[hi].hsv) {
+            track_color(pt_values(&p[lo], r0), pt_values(&p[hi], r1), f, out);
+        } else if (prop < AN_DISSOLVE && p[hi].spline) {  // Tracks only splines vectors, not scalar or colour points
+            const float *p0 = pt_values(&p[lo ? lo - 1 : lo], r0), *p1 = pt_values(&p[lo], r1), *p2 = pt_values(&p[hi], r2), *p3 = pt_values(&p[hi + 1 < n ? hi + 1 : hi], r3);
             float f2 = f * f, f3 = f2 * f;
             for (int k = 0; k < nd; k++)
                 out[k] = 0.5f * (2 * p1[k] + (p2[k] - p0[k]) * f + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * f2 +
                                  (3 * p1[k] - p0[k] - 3 * p2[k] + p3[k]) * f3);
-        } else for (int k = 0; k < nd; k++) out[k] = p[lo].v[k] + (p[hi].v[k] - p[lo].v[k]) * f;
+        } else {
+            const float *a = pt_values(&p[lo], r0), *b = pt_values(&p[hi], r1);
+            for (int k = 0; k < nd; k++) out[k] = a[k] + (b[k] - a[k]) * f;
+        }
         return true;
     }
-    if (quat) nx_quat_euler(p[i].v, out); else memcpy(out, p[i].v, (size_t)nd * 4);
+    const float *at = pt_values(&p[i], r0);
+    if (quat) nx_quat_euler(at, out); else memcpy(out, at, (size_t)nd * 4);
     return true;
 }
 
@@ -438,12 +428,11 @@ static bool an_eval(uint32_t anim, int prop, float t, bool quat, float *out) {
 // switches them off, moves, turns or scales them. Applied once when the level starts.
 // ASSUMED: the path format above (sibling index in brackets before each name, scene name first); version 2
 //   positions are in lane units (0.6 m), version 3 in metres.
-// NOT DONE: `geometry`, `components`, `_lightID`. The small regex
-//   engine knows: literals, . \d \w \s \b-less escapes, [classes], ( | ) groups, * + ? {n,m} with lazy forms, ^ $.
-enum { EN_REGEX, EN_EXACT, EN_CONTAINS, EN_STARTS, EN_ENDS };
+// The small regex engine knows: literals, . \d \w \s \b-less escapes, [classes], ( | ) groups, * + ? {n,m} with lazy forms, ^ $.
+enum { EN_REGEX, EN_EXACT, EN_CONTAINS, EN_STARTS, EN_ENDS, EN_REMOVE };  // EN_REMOVE: a name of the old `_environmentRemoval`
 enum { EN_ACTIVE = 1, EN_SCALE = 2, EN_POS = 4, EN_LPOS = 8, EN_ROT = 16, EN_LROT = 32, EN_OTHER = 64 };
-struct en_entry { char id[200]; uint8_t method, active, flags; float scale[3], pos[3], lpos[3], rot[3], lrot[3]; uint16_t dup, track;
-                  uint8_t geo, gshader; uint16_t gmat; float gcol[4];  // geo: 1 + Unity primitive type; gmat: 1 + named material
+struct en_entry { char id[200]; uint8_t method, active, flags; float scale[3], pos[3], lpos[3], rot[3], lrot[3]; uint16_t dup, track[4];
+                  uint8_t geo, gshader; bool gsolid; uint16_t gmat, gtrack; float gcol[4];  // geo: 1 + Unity primitive type; gmat: 1 + named material
                   uint8_t gtri, gkw;  // geometry: the quad gets a triangle mesh; 1 + keyword set of an inline material
                   uint8_t cm; float cfog[4], ctube[2]; int16_t clid, cltype; };  // cm: the parts of `components` that are given (CM_*)
 enum { CM_FOG_ATT = 1, CM_FOG_OFF = 2, CM_FOG_Y = 4, CM_FOG_H = 8, CM_TUBE_ALPHA = 16, CM_TUBE_FOG = 32, CM_LID = 64, CM_LTYPE = 128 };
@@ -598,36 +587,52 @@ static void re_literal(const char *re, char *out, size_t cap) {
         else if (c == '[') { while (p[1] && p[1] != ']') { if (p[1] == '\\' && p[2]) p++; p++; } }
     }
 }
+// `_environmentRemoval` looks at an object's own name, in the environment's scene only; rings may be in any scene (Chroma: LegacyEnvironmentRemoval).
+static bool en_removed(const char *id, const char *path) {
+    const char *name = path;
+    for (const char *p = path; (p = strstr(p, ".[")); p++) {
+        const char *q = p + 2;
+        while (*q >= '0' && *q <= '9') q++;
+        if (*q == ']' && q > p + 2) name = q + 1;
+    }
+    if (!strstr(name, id)) return false;
+    if (!strcmp(id, "TrackLaneRing")) return !strstr(name, "Big");
+    if (!strcmp(id, "BigTrackLaneRing")) return true;
+    const char *end = strstr(path, ".["), *at = strstr(path, "Environment"), *menu = strstr(path, "Menu");
+    return end && at && at < end && !(menu && menu < end);
+}
 static bool en_match(const struct en_entry *e, const char *path) {
     size_t li = strlen(e->id), lp = strlen(path);
     switch (e->method) {
     case EN_EXACT: return !strcmp(path, e->id);
     case EN_CONTAINS: return strstr(path, e->id) != NULL;
     case EN_STARTS: return lp >= li && !memcmp(path, e->id, li);
+    case EN_REMOVE: return en_removed(e->id, path);
     case EN_ENDS: return lp >= li && !memcmp(path + lp - li, e->id, li);
     default: return re_search(e->id, path);
     }
 }
 static uint16_t tk_id(const char *name, int len);
+static const char *tk_parse_names(const char *p, uint16_t *ids, int max);
 // Chroma geometry: an entry of the environment list can make a new shape instead of naming an object.
 //   "geometry": { "type": "Cube", "material": "name" | { "color": [r,g,b,a], "shader": "Standard" } }
 // and the map's "materials": { "name": { "color": ..., "shader": ... } }.
 // The Triangle type is a quad whose mesh is replaced by one triangle, as in the mod.
 // A shape with a light shader is a light of the game (see en_shape_light). `shaderKeywords` are set as given.
-// NOT DONE: shaders other than Standard, OpaqueLight, TransparentLight and Glowing (Standard is used), a material's track,
-//   collision.
+// NOT DONE: shaders other than Standard, OpaqueLight, TransparentLight and Glowing (Standard is used), and the shaders
+//   of a few objects of the game's own scenery.
 enum { MAT_MAX = 128, MAT_NAME = 40, KW_SETS = 96, KW_MAX = 12, KW_LEN = 40 };
 // `shaderKeywords` of a material: when given, they replace the keywords the plugin would switch on (as in the mod).
 static struct { char kw[KW_MAX][KW_LEN]; uint8_t n; } g_kw[KW_SETS];
 static unsigned g_nkw;
-static struct { char name[MAT_NAME]; float col[4]; uint8_t shader, kw; void *obj; } g_mat[MAT_MAX];  // kw: 1 + keyword set
+static struct { char name[MAT_NAME]; float col[4]; uint8_t shader, kw; uint16_t track; void *obj; } g_mat[MAT_MAX];  // kw: 1 + keyword set
 static uint32_t g_mat_handle[MAT_MAX];  // keeps the material object from the garbage collector while the plugin holds it
 static unsigned g_nmat;
 static uint8_t mat_shader(const char *s, int len) {
     return nx_key(s, len, "OpaqueLight") ? 1 : nx_key(s, len, "TransparentLight") ? 2 : nx_key(s, len, "Glowing") ? 3 : 0;
 }
 // One material object: p at '{'.
-static const char *mat_parse_one(const char *p, float *col, uint8_t *shader, uint8_t *kw) {
+static const char *mat_parse_one(const char *p, float *col, uint8_t *shader, uint8_t *kw, uint16_t *track) {
     struct nx_it d = { p + 1, false }; const char *k; int kl; unsigned m;
     col[0] = col[1] = col[2] = col[3] = 0; *shader = 0; *kw = 0;  // as in the mod: no `color` leaves the material black and clear
     while (nx_member(&d, &k, &kl)) {
@@ -637,7 +642,8 @@ static const char *mat_parse_one(const char *p, float *col, uint8_t *shader, uin
             const char *end = nx_str_end(d.p);
             if (!end) return NULL;
             *shader = mat_shader(d.p + 1, (int)(end - d.p) - 2); d.p = end;
-        } else if (nx_key(k, kl, "shaderKeywords") && *d.p == '[') {
+        } else if (nx_key(k, kl, "track")) d.p = tk_parse_names(d.p, track, 1);
+        else if (nx_key(k, kl, "shaderKeywords") && *d.p == '[') {
             struct nx_it a = { d.p + 1, false };
             unsigned set = g_nkw < KW_SETS ? g_nkw++ : KW_SETS;
             if (set < KW_SETS) { g_kw[set].n = 0; *kw = (uint8_t)(set + 1); }
@@ -667,7 +673,7 @@ static const char *mat_parse(const char *p) {  // p at '{' of `materials`
         if (*d.p != '{' || kl <= 0 || kl >= MAT_NAME || g_nmat >= MAT_MAX) { d.p = nx_skip(d.p); if (!d.p) return NULL; continue; }
         memset(&g_mat[g_nmat], 0, sizeof(g_mat[0]));
         memcpy(g_mat[g_nmat].name, k, (size_t)kl);
-        if (!(d.p = mat_parse_one(d.p, g_mat[g_nmat].col, &g_mat[g_nmat].shader, &g_mat[g_nmat].kw))) return NULL;
+        if (!(d.p = mat_parse_one(d.p, g_mat[g_nmat].col, &g_mat[g_nmat].shader, &g_mat[g_nmat].kw, &g_mat[g_nmat].track))) return NULL;
         g_nmat++;
     }
     return d.fail ? NULL : d.p;
@@ -692,7 +698,8 @@ static const char *en_parse_geo(const char *p, struct en_entry *e) {  // p at '{
             int len = (int)(end - d.p) - 2;  // the name is kept in `id` (a shape has no id): `materials` may come later in the file
             if (len > 0 && len < MAT_NAME) { memcpy(e->id, d.p + 1, (size_t)len); e->id[len] = 0; e->gmat = 1; }
             d.p = end;
-        } else if (nx_key(k, kl, "material") && *d.p == '{') d.p = mat_parse_one(d.p, e->gcol, &e->gshader, &e->gkw);
+        } else if (nx_key(k, kl, "material") && *d.p == '{') d.p = mat_parse_one(d.p, e->gcol, &e->gshader, &e->gkw, &e->gtrack);
+        else if (nx_key(k, kl, "collision")) { bool b, has; d.p = nx_bool(d.p, &b, &has); if (has) e->gsolid = b; }
         else d.p = nx_skip(d.p);
         if (!d.p) return NULL;
     }
@@ -723,6 +730,16 @@ static const char *en_parse_comp(const char *p, struct en_entry *e) {  // p at '
         d.p = c.p;
     }
     return d.fail ? NULL : d.p;
+}
+static bool en_add(const struct en_entry *e) {
+    if (g_en.n == g_en.cap) {
+        unsigned cap = g_en.cap ? g_en.cap * 2 : 64;
+        struct en_entry *ne = bm_realloc(g_en.e, (size_t)cap * sizeof(*e));
+        if (!ne) { g_nx_why = "no memory for environment entries"; return false; }
+        g_en.e = ne; g_en.cap = cap;
+    }
+    g_en.e[g_en.n++] = *e;
+    return true;
 }
 static const char *en_parse(const char *p, bool v2) {
     if (*p != '[' || !g_nx_chroma) return nx_skip(p);
@@ -759,11 +776,7 @@ static const char *en_parse(const char *p, bool v2) {
             else if (!v2 && nx_key(key, keyl, "components") && *d.p == '{') d.p = en_parse_comp(d.p, &e);
             else if (v2 && nx_key(key, keyl, "lightID")) { float f; d.p = nx_num(d.p, &f, &hb); if (hb) { e.clid = (int16_t)f; e.cm |= CM_LID; } }
             else if (nx_key(key, keyl, "duplicate")) { float f; d.p = nx_num(d.p, &f, &hb); if (hb && f >= 1) e.dup = (uint16_t)(f > 200 ? 200 : f); }
-            else if (nx_key(key, keyl, "track") && *d.p == '"') {
-                const char *end = nx_str_end(d.p);
-                if (!end) return NULL;
-                e.track = tk_id(d.p + 1, (int)(end - d.p) - 2); d.p = end;
-            }
+            else if (nx_key(key, keyl, "track")) d.p = tk_parse_names(d.p, e.track, 4);
             else { if (!nx_key(key, keyl, "id") && !nx_key(key, keyl, "lookupMethod")) e.flags |= EN_OTHER; d.p = nx_skip(d.p); }
             if (!d.p) return NULL;
         }
@@ -771,41 +784,64 @@ static const char *en_parse(const char *p, bool v2) {
         it.p = d.p;
         if (e.flags & EN_OTHER) g_en.other++;
         if (e.geo) { has_id = true; if (!e.gmat) e.id[0] = 0; e.dup = 0; g_en.geo++; }
-        if (!has_id || (!(e.flags & ~EN_OTHER) && !e.dup && !e.track && !e.geo && !e.cm)) continue;
-        if (g_en.n == g_en.cap) {
-            unsigned cap = g_en.cap ? g_en.cap * 2 : 64;
-            struct en_entry *ne = bm_realloc(g_en.e, (size_t)cap * sizeof(e));
-            if (!ne) { g_nx_why = "no memory for environment entries"; return NULL; }
-            g_en.e = ne; g_en.cap = cap;
-        }
-        g_en.e[g_en.n++] = e;
+        if (!has_id || (!(e.flags & ~EN_OTHER) && !e.dup && !e.track[0] && !e.geo && !e.cm)) continue;
+        if (!en_add(&e)) return NULL;
     }
     return it.fail ? NULL : it.p;
+}
+// The old way to take scenery away: a list of names. A map that has it gets nothing else, as in the mod.
+static const char *en_parse_removal(const char *p) {
+    if (*p != '[' || !g_nx_chroma) return nx_skip(p);
+    struct nx_it it = { p + 1, false };
+    while (nx_elem(&it)) {
+        const char *end = *it.p == '"' ? nx_str_end(it.p) : NULL;
+        struct en_entry e; memset(&e, 0, sizeof(e));
+        const size_t n = end ? (size_t)(end - it.p) - 2 : 0;
+        if (n && n < sizeof(e.id)) {
+            memcpy(e.id, it.p + 1, n);
+            e.method = EN_REMOVE, e.flags = EN_ACTIVE;
+            if (!en_add(&e)) return NULL;
+        }
+        if (!(it.p = end ? end : nx_skip(it.p))) return NULL;
+    }
+    return it.fail ? NULL : it.p;
+}
+static void en_only_removal(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < g_en.n; i++) if (g_en.e[i].method == EN_REMOVE) n++;
+    if (!n || n == g_en.n) return;
+    unsigned to = 0;
+    for (unsigned i = 0; i < g_en.n; i++) if (g_en.e[i].method == EN_REMOVE) g_en.e[to++] = g_en.e[i];
+    g_en.n = to;
 }
 
 // ---- Noodle Extensions: tracks and the custom events that animate them ----
 // An object names up to four tracks. AssignPathAnimation gives a track a path animation (same meaning as the
 // object's own `_animation`, which wins per property). AnimateTrack moves the whole track over a span of beats:
 // its value is added (position), multiplied (scale, dissolve) or composed (rotations).
-// NOT DONE: time, legacy `_BPMChanges` of the custom data (the game does not use them for the notes either).
-enum { TK_MAX = 256, TK_NAME = 40, TK_PATH = 0, TK_ANIMATE = 1, TK_PARENT = 2, TK_PLAYER = 3 };
-struct tk_event { float beat, dur; uint32_t anim; uint16_t track, parent; uint8_t kind, ease; };
+// NOT DONE: legacy `_BPMChanges` of the custom data (the game does not use them for the notes either).
+enum { TK_MAX = 4096, TK_PATH = 0, TK_ANIMATE = 1, TK_PARENT = 2, TK_PLAYER = 3, TK_FOG = 4 };
+enum { TK_ROOT, TK_HEAD, TK_LEFT, TK_RIGHT, TK_TARGETS };  // `target` of AssignPlayerToTrack
+struct tk_event { float beat, dur; uint32_t anim; uint16_t track, parent, repeat; uint8_t kind, ease, option; };  // option: the target, or `worldPositionStays`
 // parent: the track this one hangs under (AssignTrackParent); self: the fixed transform that event gave this track
 // as a parent.
 // prev: the path that was there before the last AssignPathAnimation; the new path comes in over `dur` beats.
 struct tk_state { uint32_t path[AN_PROPS]; struct { uint32_t prev; float beat, dur; uint8_t ease; } blend[AN_PROPS];
-                  struct { uint32_t anim; float beat, dur; uint8_t ease; } act[AN_PROPS];
-                  uint16_t parent; uint32_t self; };
-static struct { char names[TK_MAX][TK_NAME]; unsigned n; struct tk_event *ev; unsigned nev, capev, cur; float bpm, beat;
-                struct tk_state st[TK_MAX]; unsigned other, dropped;
-                uint16_t player; void *origin; float obase[3]; unsigned nparent, nplayer;
+                  struct { uint32_t anim; float beat, dur; uint16_t repeat; uint8_t ease; } act[AN_PROPS];
+                  uint16_t parent; uint32_t self; bool stays; };
+static struct { uint64_t names[TK_MAX]; unsigned n; struct tk_event *ev; unsigned nev, capev, cur; float bpm, beat;
+                struct tk_state *st; unsigned stcap, other, dropped; bool v2;  // st: of stcap tracks, NULL without events
+                uint16_t player, part[TK_TARGETS], fog; void *origin; float obase[3], orot[4]; unsigned nparent, nplayer;
                 bool moved; float mp[3], mr[4]; } g_tk;  // moved: the player's origin is on a track, at mp turned by mr
 static uint16_t tk_id(const char *name, int len) {  // 1-based; 0: no room
-    if (len <= 0 || len >= TK_NAME) return 0;
-    for (unsigned i = 0; i < g_tk.n; i++) if (!g_tk.names[i][len] && !memcmp(g_tk.names[i], name, len)) return (uint16_t)(i + 1);
-    if (g_tk.n == TK_MAX) return 0;
-    memcpy(g_tk.names[g_tk.n], name, len); g_tk.names[g_tk.n][len] = 0;
-    return (uint16_t)++g_tk.n;
+    static uint16_t slots[NAME_SLOTS];
+    if (len <= 0) return 0;
+    if (!g_tk.n) memset(slots, 0, sizeof(slots));
+    const uint64_t h = name_hash(name, len);
+    uint16_t *slot = name_slot(slots, g_tk.names, sizeof(g_tk.names[0]), h);
+    if (*slot || g_tk.n == TK_MAX) return *slot;
+    g_tk.names[g_tk.n] = h;
+    return *slot = (uint16_t)++g_tk.n;
 }
 // "name" or ["name", ...] into up to max ids.
 static const char *tk_parse_names(const char *p, uint16_t *ids, int max) {
@@ -842,21 +878,33 @@ static const char *tk_parse_event(const char *p, bool v2) {
             else if (nx_key(it.p + 1, len, "AnimateTrack") || nx_key(it.p + 1, len, "AnimateComponent")) kind = TK_ANIMATE;
             else if (nx_key(it.p + 1, len, "AssignTrackParent")) kind = TK_PARENT;
             else if (nx_key(it.p + 1, len, "AssignPlayerToTrack")) kind = TK_PLAYER;
+            else if (v2 && nx_key(it.p + 1, len, "AssignFogTrack")) kind = TK_FOG;
             it.p = end;
         } else if (nx_key(k, kl, v2 ? "_data" : "d")) { data = it.p; it.p = nx_skip(it.p); }
         else it.p = nx_skip(it.p);
         if (!it.p) return NULL;
     }
     if (it.fail) return NULL;
-    if ((!g_nx_noodle && (kind == TK_PARENT || kind == TK_PLAYER)) || (!g_nx_noodle && !g_nx_chroma)) kind = -1;
+    if ((!g_nx_noodle && (kind == TK_PARENT || kind == TK_PLAYER)) || (!g_nx_noodle && !g_nx_chroma) || (!g_nx_chroma && kind == TK_FOG)) kind = -1;
     if (kind < 0 || !data || *data != '{') { g_tk.other++; return it.p; }
-    uint16_t ids[17] = { 0 }, pid[1] = { 0 }; float dur = 0; uint8_t ease = 0;
+    uint16_t ids[17] = { 0 }, pid[1] = { 0 }, repeat = 0; float dur = 0; uint8_t ease = 0, option = 0;
     struct nx_it d = { data + 1, false };
     while (nx_member(&d, &k, &kl)) {
         if (nx_key(k, kl, v2 ? "_track" : "track") && kind != TK_PARENT) d.p = tk_parse_names(d.p, ids, 16);
         else if (nx_key(k, kl, v2 ? "_childrenTracks" : "childrenTracks") && kind == TK_PARENT) d.p = tk_parse_names(d.p, ids, 16);
         else if (nx_key(k, kl, v2 ? "_parentTrack" : "parentTrack") && kind == TK_PARENT) d.p = tk_parse_names(d.p, pid, 1);
-        else if (nx_key(k, kl, v2 ? "_duration" : "duration")) d.p = nx_num(d.p, &dur, &has);
+        else if (nx_key(k, kl, v2 ? "_duration" : "duration")) {
+            if (*d.p == '"') nx_num(jskip(d.p + 1), &dur, &has), d.p = nx_str_end(d.p);  // "4" is a number for the mod as well
+            else d.p = nx_num(d.p, &dur, &has);
+        } else if (nx_key(k, kl, "repeat")) { float f; d.p = nx_num(d.p, &f, &has); if (has && f > 0) repeat = (uint16_t)(f > 65535 ? 65535 : f); }
+        else if (nx_key(k, kl, v2 ? "_worldPositionStays" : "worldPositionStays") && kind == TK_PARENT) { bool b; d.p = nx_bool(d.p, &b, &has); if (has) option = b; }
+        else if (nx_key(k, kl, v2 ? "_target" : "target") && kind == TK_PLAYER && *d.p == '"') {
+            static const char *const parts[TK_TARGETS] = { "Root", "Head", "LeftHand", "RightHand" };
+            const char *end = nx_str_end(d.p);
+            if (!end) return NULL;
+            for (int i = 0; i < TK_TARGETS; i++) if ((int)strlen(parts[i]) == (int)(end - d.p) - 2 && !strncasecmp(d.p + 1, parts[i], strlen(parts[i]))) option = (uint8_t)i;
+            d.p = end;
+        }
         else if (nx_key(k, kl, v2 ? "_easing" : "easing") && *d.p == '"') {
             const char *end = nx_str_end(d.p);
             if (!end) return NULL;
@@ -869,7 +917,7 @@ static const char *tk_parse_event(const char *p, bool v2) {
     if (d.fail) return NULL;
     uint32_t anim;
     if (!an_parse(data, v2, &anim)) return NULL;
-    if (!anim && kind != TK_PARENT && kind != TK_PLAYER) { g_tk.other++; return it.p; }
+    if (!anim && kind != TK_PARENT && kind != TK_PLAYER && kind != TK_FOG) { g_tk.other++; return it.p; }
     if (kind == TK_PARENT) { if (!pid[0]) { g_tk.other++; return it.p; } g_tk.nparent++; }
     if (kind == TK_PLAYER) g_tk.nplayer++;
     for (int i = 0; i < 16 && ids[i]; i++) {
@@ -879,7 +927,7 @@ static const char *tk_parse_event(const char *p, bool v2) {
             if (!ne) { g_tk.dropped++; continue; }
             g_tk.ev = ne; g_tk.capev = cap;
         }
-        g_tk.ev[g_tk.nev++] = (struct tk_event){ beat, dur, anim, ids[i], pid[0], (uint8_t)kind, ease };
+        g_tk.ev[g_tk.nev++] = (struct tk_event){ beat, dur, anim, ids[i], pid[0], repeat, (uint8_t)kind, ease, option };
     }
     return it.p;
 }
@@ -942,15 +990,26 @@ static bool tk_order(struct tk_event *ev, unsigned n) {
 }
 static const char *tk_parse_events(const char *p, bool v2) {
     if (*p != '[') return nx_skip(p);
+    g_tk.v2 = v2;
     struct nx_it it = { p + 1, false };
     while (nx_elem(&it)) if (!(it.p = tk_parse_event(it.p, v2))) return NULL;
     if (it.fail || !tk_order(g_tk.ev, g_tk.nev)) return NULL;
     return it.p;
 }
-static void tk_reset(void) { g_tk.cur = 0; g_tk.beat = 0; memset(g_tk.st, 0, sizeof(g_tk.st)); g_tk.player = 0; g_tk.origin = NULL; g_tk.moved = false; }
+static void tk_reset(void) { g_tk.cur = 0; g_tk.beat = 0; if (g_tk.st) memset(g_tk.st, 0, g_tk.stcap * sizeof(*g_tk.st)); g_tk.player = g_tk.fog = 0; memset(g_tk.part, 0, sizeof(g_tk.part)); g_tk.origin = NULL; g_tk.moved = false; }
+
+// The state of the tracks a parsed level names. False: no memory.
+static bool tk_states(void) {
+    bm_free(g_tk.st);
+    g_tk.st = NULL, g_tk.stcap = 0;
+    if (!g_tk.n) return true;
+    if (!(g_tk.st = bm_calloc(g_tk.n, sizeof(*g_tk.st)))) return false;
+    g_tk.stcap = g_tk.n;
+    return true;
+}
 
 enum { NX_TRACKS = 4 };  // tracks one object can name
-struct nx_cd { uint32_t flags; float px, py, sw, sh, fx, fy, cut, roty, col[4], njs, off, rot[3], lrot[3]; uint32_t anim; uint16_t track[NX_TRACKS]; float tx, ty, sl; };
+struct nx_cd { uint32_t flags; float px, py, sw, sh, fx, fy, cut, roty, col[4], njs, off, rot[3], lrot[3]; uint32_t anim; uint16_t track[NX_TRACKS]; float tx, ty, sl; uint32_t link; float size[3]; };
 
 // The custom data object of one note, bomb or wall. p at '{'.
 static const char *nx_parse_cd(const char *p, bool v2, struct nx_cd *cd) {
@@ -1037,6 +1096,29 @@ static const char *nx_parse_cd(const char *p, bool v2, struct nx_cd *cd) {
                 it.p = an_parse(it.p, v2, &cd->anim);
                 continue;
             }
+            static const struct { const char *name; uint32_t flag; } yes[] = { { "disableBadCutDirection", NX_F_ANYWAY }, { "disableBadCutSpeed", NX_F_ANYSPEED },
+                                                                               { "disableBadCutSaberType", NX_F_ANYSABER }, { "disableDebris", NX_F_NODEBRIS } };
+            bool found = false;
+            for (int i = 0; !v2 && !found && i < 4; i++) if (nx_key(k, kl, yes[i].name)) {
+                found = true;
+                it.p = nx_bool(it.p, &b, &has);
+                if (has && b) cd->flags |= yes[i].flag;
+            }
+            if (found) continue;
+            if (!v2 && nx_key(k, kl, "link") && *it.p == '"') {
+                const char *end = nx_str_end(it.p);
+                if (!end) return NULL;
+                const uint64_t h = name_hash(it.p + 1, (int)(end - it.p) - 2);
+                cd->link = (uint32_t)(h ^ h >> 32); cd->flags |= NX_F_LINK;
+                it.p = end;
+                continue;
+            }
+            if (!v2 && nx_key(k, kl, "scale")) {  // Of the whole object. `size` is the shape of a wall.
+                v[0] = v[1] = v[2] = 1;
+                it.p = nx_floats(it.p, v, 3, &m);
+                if (m && (v[0] != 1 || v[1] != 1 || v[2] != 1)) { memcpy(cd->size, v, 12); cd->flags |= NX_F_SIZE; }
+                continue;
+            }
             it.p = nx_skip(it.p);
         }
     }
@@ -1064,14 +1146,18 @@ struct ev_grad { float from[4], to[4], beats; uint8_t ease, on; };
 enum { XR_STEP = 1, XR_PROP = 2, XR_SPEED = 4, XR_ROT = 8, XR_DIR = 16, XR_STEPM = 32, XR_PROPM = 64, XR_SPEEDM = 128,
        XR_COUNTER = 256, XR_RESET = 512, XR_LOCK = 1024, XR_PRECISE = 2048, XR_FILTER_BIG = 4096, XR_FILTER_SMALL = 8192 };
 struct ev_extra { uint32_t f; float step, prop, speed, rot, stepm, propm, speedm, precise; int8_t dir; };
-struct ch_grad { void *self; struct ev_grad g; float t0, base_a; };
-static struct ch_grad g_ch_grad[32];
+#include "../quest/gradient.h"
+// alpha: what the game prepared for the last event (tween from/to, boost alternatives from/to); now: the last colour shown.
+struct ch_next { bool on, dark; float to[4], alt[4]; };  // where a fade to the next event ends, and with the other set of colours; dark: it starts from nothing
+struct ch_grad { void *self; float t0, alpha[4], now[4]; bool white, single; struct ch_next next; };
+static struct ch_grad g_ch_grad[QUEST_GRADIENTS];
 static bool g_ds_reset;       // a level starts: the kept cutout effects of note objects are no longer valid
 static bool g_ch_prop_reset;  // a new level was parsed: the sets of lights must be made again
-static int g_ch_one_top; static unsigned g_ch_id_logged, g_ch_fades_logged, g_ch_ring_n, g_ch_laser_n;  // defined with the light id code below
+static unsigned g_ch_id_logged, g_ch_ring_n, g_ch_laser_n;  // defined with the light id code below
 static unsigned g_ch_grads;
 // id_first, id_count: the event's light ids in g_ev_ids; own_col: the file gave a colour (col is valid).
-struct ev_item { float beat; int32_t type, value; float col[4]; bool has; struct ev_grad g; uint32_t id_first; uint16_t id_count; bool own_col, prop; struct ev_extra x; };
+#include "../quest/legacy.h"
+struct ev_item { float beat; int32_t type, value; float col[4]; bool has, custom; struct ev_grad g; uint32_t id_first; uint16_t id_count; bool own_col, prop, eased, hsv; uint8_t ease; struct ev_extra x; };
 static uint16_t *g_ev_ids; static uint32_t g_ev_nids, g_ev_capids;
 static bool ev_id_add(int id) {
     if (id < 0 || id > 65535) return true;
@@ -1084,10 +1170,11 @@ static bool ev_id_add(int id) {
     g_ev_ids[g_ev_nids++] = (uint16_t)id;
     return true;
 }
-static struct { struct ev_item *items; int n, cap; unsigned coloured, light_id, gradient, bpm_events, extras, prop_id; } g_evf;  // the file
-struct ev_col { float col[4], time; int32_t type, value; struct ev_grad g; uint32_t id_first; uint16_t id_count; bool own_col, prop; struct ev_extra x; };  // one coloured event of the loaded level
+static struct { struct ev_item *items; int n, cap; unsigned coloured, light_id, gradient, bpm_events, extras, prop_id, markers; } g_evf;  // the file
+struct ev_col { float col[4], time; int32_t type, value; struct ev_grad g; uint32_t id_first; uint16_t id_count; bool own_col, prop, eased, hsv; uint8_t ease; struct ev_extra x; };  // one coloured event of the loaded level
 struct ev_entry { void *key; const struct ev_col *c; };
 struct ev_tab { struct ev_entry *e; unsigned cap, count; };
+static uint64_t g_ev_single, g_ev_waits;  // event types with lights of their own (single_lights.h); types with a transition
 static struct ev_col *g_ev_cols;
 static struct ev_tab g_ev_orig, g_ev_copy;  // event object -> colour: the events of the beatmap, and their copies
 static unsigned g_ev_applied, g_ev_logged;
@@ -1143,9 +1230,16 @@ static const char *ev_parse_item(const char *p, bool v2) {
         float f; bool has;
         if (nx_key(k, kl, v2 ? "_time" : "b")) { it.p = nx_num(it.p, &f, &has); if (has) e.beat = f; }
         else if (nx_key(k, kl, v2 ? "_type" : "et")) { it.p = nx_num(it.p, &f, &has); if (has) e.type = (int32_t)f; }
-        else if (nx_key(k, kl, v2 ? "_value" : "i")) { it.p = nx_num(it.p, &f, &has); if (has) e.value = (int32_t)f; }
+        else if (nx_key(k, kl, v2 ? "_value" : "i")) {
+            // nx_num clamps to 1e9 and float loses the low RGB byte. Only event values need signed 32-bit precision.
+            double d;
+            const char *end = nx_is_num(it.p) ? jnumber(it.p, &d) : NULL;
+            if (end && d >= -2147483648.0 && d <= 2147483647.0 && d == (int32_t)d) e.value = (int32_t)d;
+            it.p = end ? end : nx_skip(it.p);
+        }
         else if (v2 && nx_key(k, kl, "_floatValue")) { it.p = nx_num(it.p, &f, &has); if (has) fvalue = f; }
         else if (nx_key(k, kl, v2 ? "_customData" : "customData") && *it.p == '{' && g_nx_chroma) {
+            e.custom = true;
             struct nx_it c = { it.p + 1, false };
             const char *ck; int ckl;
             while (nx_member(&c, &ck, &ckl)) {
@@ -1159,18 +1253,22 @@ static const char *ev_parse_item(const char *p, bool v2) {
                     if (is_prop || nx_key(ck, ckl, v2 ? "_lightID" : "lightID")) {
                         if (is_prop) { g_evf.prop_id++; e.prop = true; } else { g_evf.light_id++; e.prop = false; e.id_count = 0; }
                         e.id_first = g_ev_nids; float idv; bool has;
-                        if (*c.p == '[') {
+                        // Chroma 2.10.3 ChromaEventData.cpp: V2 propagation objects use
+                        // member values in file order. Light IDs do not accept objects.
+                        bool object = is_prop && *c.p == '{';
+                        if (object || *c.p == '[') {
                             struct nx_it ids = { c.p + 1, false };
-                            while (nx_elem(&ids)) {
+                            const char *name; int len;
+                            while (object ? nx_member(&ids, &name, &len) : nx_elem(&ids)) {
                                 ids.p = nx_num(ids.p, &idv, &has);
                                 if (!ids.p) return NULL;
-                                if (has && e.id_count < 65535 && ev_id_add((int)idv)) e.id_count++;
+                                if (has && g_ev_nids - e.id_first < 65535 && !ev_id_add((int)idv)) return NULL;
                             }
                             if (ids.fail) return NULL;
                             c.p = ids.p;
                         } else {
                             c.p = nx_num(c.p, &idv, &has);
-                            if (has && ev_id_add((int)idv)) e.id_count = 1;
+                            if (has && !ev_id_add((int)idv)) return NULL;
                         }
                         e.id_count = (uint16_t)(g_ev_nids - e.id_first);
                         continue;
@@ -1198,6 +1296,15 @@ static const char *ev_parse_item(const char *p, bool v2) {
                             e.g.on = 1;
                         }
                         c.p = g.p; continue;
+                    }
+                    const bool easing = nx_key(ck, ckl, v2 ? "_easing" : "easing");
+                    if ((easing || nx_key(ck, ckl, v2 ? "_lerpType" : "lerpType")) && *c.p == '"') {
+                        const char *end = nx_str_end(c.p);
+                        if (!end) return NULL;
+                        const int len = (int)(end - c.p) - 2;
+                        if (!easing) e.hsv = nx_key(c.p + 1, len, "HSV");
+                        else for (unsigned i = 0; i < sizeof(an_ease_names) / sizeof(*an_ease_names); i++) if (nx_key(c.p + 1, len, an_ease_names[i])) e.ease = (uint8_t)i, e.eased = true;
+                        c.p = end; continue;
                     }
                     {   // ring and laser extras (legacy names; `_preciseSpeed` etc.)
                         static const struct { const char *k2, *k3; uint32_t bit; int field; } num[] = {
@@ -1239,8 +1346,9 @@ static const char *ev_parse_item(const char *p, bool v2) {
     }
     if (it.fail) return NULL;
     if (v2 && e.type == 100) { g_evf.bpm_events++; bpm_add(e.beat, fvalue); }
+    if (e.own_col) e.g.on = 0;  // ChromaLightSwitchEventEffect: explicit ColorData cancels the gradient.
     if (e.g.on && !e.own_col) { memcpy(e.col, e.g.from, 16); e.has = e.own_col = true; }  // so the event is bound like a coloured one
-    if (e.id_count) e.has = true;
+    if (e.id_count || e.eased || e.hsv) e.has = true;
     if (e.x.f && (e.type == 8 || e.type == 12 || e.type == 13)) { e.has = true; g_evf.extras++; } else e.x.f = 0;
     if (e.has) g_evf.coloured++;
     if (g_evf.n == g_evf.cap) {
@@ -1249,6 +1357,7 @@ static const char *ev_parse_item(const char *p, bool v2) {
         if (!next) { g_nx_why = "no memory for light events"; return NULL; }
         g_evf.items = next; g_evf.cap = cap;
     }
+    if (e.value >= QUEST_RGB && e.type >= 0 && e.type < QUEST_TYPES) g_evf.markers++;
     g_evf.items[g_evf.n++] = e;
     return it.p;
 }
@@ -1275,8 +1384,8 @@ static const char *nx_parse_item(const char *p, bool v2, int kind) {
     }
     if (it.fail) return NULL;
     if (kind >= NX_K_ARC) item.line = INT32_MIN;  // the save data of arcs and chains keeps the line elsewhere: not compared
-    if (!g_nx_chroma) cd.flags &= ~(uint32_t)(NX_F_COLOR | NX_F_NOSPAWNFX);
-    if (!g_nx_noodle) cd.flags &= NX_F_COLOR | NX_F_NOSPAWNFX;
+    if (!g_nx_chroma) cd.flags &= ~(uint32_t)NX_F_CHROMA;
+    if (!g_nx_noodle) cd.flags &= NX_F_CHROMA;
     if (cd.flags) {
         if (g_nx.ncd == g_nx.capcd) {
             int cap = g_nx.capcd ? g_nx.capcd * 2 : 1024;
@@ -1341,10 +1450,11 @@ static bool nx_parse_map(const char *text, bool v2) {
             const char *ck; int ckl;
             while (nx_member(&c, &ck, &ckl)) {
                 c.p = nx_key(ck, ckl, "_customEvents") ? tk_parse_events(c.p, v2) : nx_key(ck, ckl, "_pointDefinitions") ? pd_parse(c.p, v2) :
-                      nx_key(ck, ckl, "_environment") ? en_parse(c.p, v2) : nx_key(ck, ckl, "_materials") ? mat_parse(c.p) : nx_skip(c.p);
+                      nx_key(ck, ckl, "_environment") ? en_parse(c.p, v2) : nx_key(ck, ckl, "_environmentRemoval") ? en_parse_removal(c.p) : nx_key(ck, ckl, "_materials") ? mat_parse(c.p) : nx_skip(c.p);
                 if (!c.p) return false;
             }
             if (c.fail) return false;
+            en_only_removal();
             it.p = c.p;
         } else if (!v2 && nx_key(k, kl, "customData") && *it.p == '{') {
             // Version 3 keeps fake objects here. JsonUtility ignores them, so the game never has them.
@@ -1399,11 +1509,12 @@ static void nx_narrow_free(char *b) {
 // entry also holds the beat of its object, and a lookup compares it, because the game frees copies of
 // objects and can give the same address to another object (the table is cleared only when a new level
 // loads after one was played).
-struct nx_entry { void *key; uint32_t flags; float beat, px, py, sw, sh, fx, fy, col[4], njs, off, rot[3], lrot[3]; uint32_t anim; uint16_t track[NX_TRACKS]; float tx, ty, sl; };
+struct nx_entry { void *key; uint32_t flags; float beat, px, py, sw, sh, fx, fy, col[4], njs, off, rot[3], lrot[3]; uint32_t anim; uint16_t track[NX_TRACKS]; float tx, ty, sl; uint32_t link; float size[3]; };
 enum { NX_SLOTS = 1 << 17 };
 static struct nx_entry *g_nx_tab;  // NX_SLOTS entries, mapped by mods_install().
 static unsigned g_ch_notes, g_ch_walls;
 static unsigned g_nx_wall_rot, g_nx_note_rot;
+static bool g_nx_sized;  // some object has a size of its own (`scale`)
 static unsigned g_pf_logged;
 enum { PF_AUTO_WALLS = 3000 };
 static bool g_pf_auto;
@@ -1505,10 +1616,12 @@ static bool nx_begin(void *json, bool v2) {
         slog("custom data table: previous level had %u entries, %u lookups hit, %u not stored, %u addresses reused",
              g_nx_count, g_nx_hits, g_nx_full, g_nx_reused);
         memset(g_nx_tab, 0, NX_SLOTS * sizeof(*g_nx_tab));
+        pv_reset();
         g_an_npts = g_an_nobjs = 0; g_an_named = g_an_splines = g_an_full = 0; g_pd_n = g_pd_defined = 0; g_en.n = g_en.other = g_en.geo = 0; g_nlid_over = 0; g_nkw = 0; g_nmat = 0; g_nbpm = 0;
-        memset(g_ch_grad, 0, sizeof(g_ch_grad)); g_ch_grads = 0; g_ev_nids = 0; g_ch_one_top = 0; g_ch_id_logged = g_ch_fades_logged = 0; g_ch_ring_n = g_ch_laser_n = 0; g_ch_prop_reset = true;
+        quest_grad_reset();
+        memset(g_ch_grad, 0, sizeof(g_ch_grad)); g_ch_grads = 0; g_ev_nids = 0; g_ch_id_logged = 0; g_ch_ring_n = g_ch_laser_n = 0; g_ch_prop_reset = true;
         g_tk.n = g_tk.nev = g_tk.other = g_tk.dropped = g_tk.nparent = g_tk.nplayer = 0; tk_reset();
-        g_nx_count = g_nx_hits = g_nx_full = g_nx_reused = g_nx_logged = g_nx_evlog = 0;
+        g_nx_count = g_nx_hits = g_nx_full = g_nx_reused = g_nx_logged = g_nx_evlog = 0; g_an_cuts = g_nx_sized = false;
         g_ch_notes = g_ch_walls = 0; g_nx_wall_rot = 0; g_pf_logged = 0; g_nx_note_rot = 0;
         g_nx_spawned = false;
     }
@@ -1517,7 +1630,7 @@ static bool nx_begin(void *json, bool v2) {
     {
         struct ev_entry *o = g_ev_orig.e, *k = g_ev_copy.e; struct ev_col *cl = g_ev_cols;
         memset(&g_ev_orig, 0, sizeof(g_ev_orig)); memset(&g_ev_copy, 0, sizeof(g_ev_copy)); g_ev_cols = NULL;
-        bm_free(o); bm_free(k); bm_free(cl); g_ev_applied = g_ev_logged = 0;
+        bm_free(o); bm_free(k); bm_free(cl); g_ev_single = g_ev_waits = 0; g_ev_applied = g_ev_logged = 0;
     }
     mem_log("before the map text copy");
     char *text = nx_narrow(json);
@@ -1528,10 +1641,12 @@ static bool nx_begin(void *json, bool v2) {
                   text && g_nx_where ? g_nx_where : "");
     mem_log("after parsing, text still held");
     nx_narrow_free(text);
+    if (ok && !tk_states()) { ok = false; slog("custom data: no memory for %u tracks", g_tk.n); }
     if (!ok) {
         // No partial lighting, scenery or track events after a refused parse.
         nx_free_load(); ev_free_file();
         g_en.n = g_nlid_over = g_nbpm = g_tk.nev = 0;
+        g_tk.n = 0; tk_states();
         tk_reset();
         g_nx_spawned = true;  // Discard retained tables before the next parse, even if nothing spawns.
         return true;
@@ -1550,7 +1665,7 @@ static bool nx_begin(void *json, bool v2) {
              "custom events (or events with no supported property), %u dropped", g_tk.n, g_tk.nev, g_tk.nparent, g_tk.nplayer,
              g_tk.other, g_tk.dropped);
     g_pf_auto = g_nx.n[NX_K_OBST] >= PF_AUTO_WALLS;
-    g_pf_nohead = g_nx.n[NX_K_OBST] > 0 && g_pf_nghost == (unsigned)g_nx.n[NX_K_OBST];
+    g_pf_nohead = !g_an_cuts && g_nx.n[NX_K_OBST] > 0 && g_pf_nghost == (unsigned)g_nx.n[NX_K_OBST];
     if (g_pf_nohead) slog("wall performance: all %d walls of this level cannot be touched, the head check is skipped", g_nx.n[NX_K_OBST]);
     g_pf_nghost = 0;
     if (g_pf_auto) slog("wall performance: %d walls in this level, walls end early behind the player", g_nx.n[NX_K_OBST]);
@@ -1791,6 +1906,8 @@ static void hk_GcInstall(void *self, void *mi) {
     bool own = sd && own_level(*(void **)((char *)sd + GCS_BEATMAP_KEY + BK_LEVELID), id, sizeof(id));  // BeatmapKey is a struct read in place
     memcpy(g_cur_level, own ? id : "", own ? sizeof(id) : 1);
     mods_refresh(sd ? ME_I(sd, GCS_BEATMAP_KEY + BK_DIFFICULTY) : -1);
+    if (sd && !g_muted) base_level(sd);
+    if (!g_muted) g_nx_spawned = true;  // Also when it is left before its first note: the next chart starts with empty tables.
     o_GcInstall(self, mi);
 }
 static void *hk_NxV3Json(void *json, void *lightshow, int difficulty, float bpm, int designated, void *env, int version,
@@ -1973,15 +2090,45 @@ static void ev_drop_defaults(void *beatmap) {
     } while (node && node != head && ++guard < 4096);
     if (off) slog("lights: %d default \"on\" events of the game at time 0 turned off (the file has %d light events)", off, g_evf.n);
 }
+// Quest's GetLegacyColor selects the last same-type marker at or before the query.
+// Feed the original helper a bounded window, including later entries at the same beat.
+static void ev_legacy(void) {
+    if (!g_nx_chroma || !g_evf.markers) return;
+    struct quest_marker latest[QUEST_TYPES] = {0};
+    bool active = false;
+    for (int i = 0, end; i < g_evf.n; i = end) {
+        bool changed = false;
+        for (end = i; end < g_evf.n && g_evf.items[end].beat == g_evf.items[i].beat; end++) {
+            const struct ev_item *e = &g_evf.items[end];
+            if (e->value >= QUEST_RGB && e->type >= 0 && e->type < QUEST_TYPES) {
+                latest[e->type] = (struct quest_marker){e->value, e->beat};
+                changed = true;
+            }
+        }
+        if (changed) { quest_activate(latest); active = true; }
+        if (!active) continue;
+        for (int j = i; j < end; j++) {
+            struct ev_item *e = &g_evf.items[j];
+            if (e->custom || e->has || e->value >= QUEST_RGB || !quest_color(e->type, e->beat, e->col)) continue;
+            e->has = e->own_col = true;
+            g_evf.coloured++;
+        }
+    }
+}
 static void ev_match(void *beatmap, float bpm) {
     g_tk.bpm = bpm;
     bpm_finish(bpm);
     ev_drop_defaults(beatmap);
     if (g_nbpm) slog("tempo: %d changes in the map (first at beat %.2f to %.1f); custom events follow them", g_nbpm, g_bpm[0].beat, g_bpm[0].bpm);
-    if (!g_evf.coloured || !g_evf.items) return;
+    if ((!g_evf.coloured && !g_evf.markers) || !g_evf.items) return;
     bool sorted = true;
     for (int i = 1; i < g_evf.n; i++) if (g_evf.items[i].beat < g_evf.items[i - 1].beat) { sorted = false; break; }
     if (!sorted) { slog("Chroma lights: the events of the file are not in time order, colours not applied"); return; }
+    // Quest 2.10.3 SceneTransitionHelper leaves legacyOverride false. Keep
+    // the helper available for source comparisons, not automatic activation.
+    const bool legacyOverride = false;
+    if (legacyOverride) ev_legacy();
+    if (!g_evf.coloured) return;
     unsigned cap = 64;
     while (cap < g_evf.coloured * 2) cap *= 2;
     struct ev_entry *tab = bm_calloc(cap, sizeof(*tab)), *copies = bm_calloc(cap * 2, sizeof(*tab));
@@ -1991,6 +2138,7 @@ static void ev_match(void *beatmap, float bpm) {
         bm_free(tab); bm_free(copies); bm_free(cols); return;
     }
     unsigned ncol = 0;
+    g_ev_single = g_ev_waits = 0;
     g_ev_copies = g_ev_lost = g_ev_rounds = 0;
     g_ev_cols = cols;
     g_ev_copy.count = 0; g_ev_copy.cap = cap * 2; g_ev_copy.e = copies;
@@ -2011,6 +2159,7 @@ static void ev_match(void *beatmap, float bpm) {
                 int type = ME_I(it, BEV_TYPE), value = ME_I(it, BEV_VALUE);
                 float time = ME_F(it, BDI_TIME);
                 if (type >= 0 && type < TYPES) {
+                    if (value == 4 || value == 8 || value == 12) g_ev_waits |= 1ull << type;
                     int j = cur[type];
                     while (j < g_evf.n && g_evf.items[j].type != type) j++;
                     const struct ev_item *f = j < g_evf.n ? &g_evf.items[j] : NULL;
@@ -2021,7 +2170,8 @@ static void ev_match(void *beatmap, float bpm) {
                             if (ncol < g_evf.coloured) {
                                 struct ev_col *k = &cols[ncol++];
                                 memcpy(k->col, f->col, 16); k->time = time; k->type = type; k->value = value; k->g = f->g;
-                                k->id_first = f->id_first; k->id_count = f->id_count; k->own_col = f->own_col; k->x = f->x; k->prop = f->prop;
+                                k->id_first = f->id_first; k->id_count = f->id_count; k->own_col = f->own_col; k->x = f->x; k->prop = f->prop; k->eased = f->eased; k->ease = f->ease; k->hsv = f->hsv;
+                                if (f->id_count || f->eased || f->hsv) g_ev_single |= 1ull << type;
                                 if (ev_put(&g_ev_orig, it, k)) coloured++;
                             }
                         }
@@ -2042,46 +2192,90 @@ static void ev_match(void *beatmap, float bpm) {
 // VERIFIED in the disassembly: the tween is at [this+0x90], its from value at +0x48 and to value at +0x58 (the
 //   "on" branch writes the same colour to both); alternatives at this+0x98 and this+0xA8; the first 20 bytes are
 //   pushes, `and rsp` and `sub rsp`; 0 direct call sites (a delegate).
-// DIFFERENT from the PC mod: a fade towards the next event keeps this event's colour; light ids and gradients are
-//   not done.
+// A fade towards the next event ends in that event's colour. Light ids, easings and gradients are done below.
 typedef void (*ChLight_t)(void *self, void *ev, void *mi);
 static ChLight_t o_ChLight;
-// Running gradients, one per light effect at most. A new event for the same effect ends its gradient (as in the mod).
-static void ch_light_set(void *self, const float *rgba, float base_a) {
+// Running gradients, one per light effect at most. As in Quest Chroma 2.10.3 (ChromaLightSwitchEventEffect.HandleEvent)
+// only an event with its own colour or gradient ends one: a plain event changes the brightness and the gradient goes on.
+static bool ch_white(int value) { return value >= 9 && value <= 12; }  // GetNormalColor: white events never take a colour of the map
+static void ch_light_cols(void *self, float *cols[4]) {  // the tween's fromValue and toValue: generic class: stays fixed
     void *tween = *(void **)((char *)self + CH_LSE_TWEEN);
-    float *cols[4] = { tween ? (float *)((char *)tween + TW_FROM) : NULL, tween ? (float *)((char *)tween + TW_TO) : NULL,
-                       (float *)((char *)self + CH_LSE_ALT_FROM), (float *)((char *)self + CH_LSE_ALT_TO) };  // the tween's fromValue and toValue: generic class: stays fixed
-    for (int i = 0; i < 4; i++) if (cols[i]) { memcpy(cols[i], rgba, 12); if (base_a >= 0) cols[i][3] = base_a * rgba[3]; else cols[i][3] *= rgba[3]; }
-    static const MethodInfo *m_set;
-    if (!m_set) m_set = p_class_get_method_from_name(p_object_get_class(self), "SetColor", 1);
-    if (m_set && cols[0]) { float now[4]; memcpy(now, cols[0], 16); void *a[1] = { now }; invoke("LightSwitchEventEffect.SetColor", m_set, self, a); }
+    cols[0] = tween ? (float *)((char *)tween + TW_FROM) : NULL; cols[1] = tween ? (float *)((char *)tween + TW_TO) : NULL;
+    cols[2] = (float *)((char *)self + CH_LSE_ALT_FROM); cols[3] = (float *)((char *)self + CH_LSE_ALT_TO);
 }
-// Once per frame.
-static void ch_grad_frame(void) {
-    for (int i = 0; i < 32; i++) {
-        struct ch_grad *g = &g_ch_grad[i];
-        if (!g->self) continue;
-        if (g_song_time < g->t0 - 0.1f) { g->self = NULL; continue; }  // the song started again
-        float dur = g->g.beats * 60.0f / (g_tk.bpm > 0 ? g_tk.bpm : 120), f = dur > 0 ? (g_song_time - g->t0) / dur : 1;
-        bool end = f >= 1;
-        f = an_ease(g->g.ease, f < 0 ? 0 : f > 1 ? 1 : f);
-        float col[4];
-        for (int k = 0; k < 4; k++) col[k] = g->g.from[k] + (g->g.to[k] - g->g.from[k]) * f;
-        ch_light_set(g->self, col, g->base_a);
-        if (end) g->self = NULL;
+static void ch_light_alpha(void *self, float alpha[4]) {
+    float *cols[4]; ch_light_cols(self, cols);
+    for (int i = 0; i < 4; i++) alpha[i] = cols[i] ? cols[i][3] : 1;
+}
+// A fade to the next event ends in that event's colour, and one from darkness has it from the start (CheckNextEventForFadeBetter).
+static bool lt_next_color(void *self, void *next, float *out);
+static int lt_kind(int value);
+static struct ch_next ch_light_next(void *self, void *ev) {
+    struct ch_next n = { false };
+    const int kind = lt_kind(ME_I(ev, BEV_VALUE));
+    if (kind == 2 || kind == 3 || !(g_ev_waits >> (ME_I(ev, BEV_TYPE) & 63) & 1)) return n;
+    if (!lt_next_color(self, *(void **)((char *)ev + BEV_NEXT), n.to)) return n;
+    bool *boost = (bool *)((char *)self + CH_LSE_BOOST);
+    *boost = !*boost, lt_next_color(self, *(void **)((char *)ev + BEV_NEXT), n.alt), *boost = !*boost;
+    n.on = true, n.dark = !kind;
+    return n;
+}
+// alpha keeps the two ends of a fade apart. running: show the tween where it is now, not where it begins.
+static void ch_light_set(void *self, const float *rgba, const float alpha[4], const struct ch_next *next, bool running) {
+    float *cols[4]; ch_light_cols(self, cols);
+    for (int i = 0; rgba && i < 4; i++) if (cols[i]) { memcpy(cols[i], rgba, 12); cols[i][3] = alpha[i] * rgba[3]; }
+    for (int i = 0; next->on && i < 4; i += 2) {
+        const float *to = i ? next->alt : next->to;
+        if (cols[i + 1]) memcpy(cols[i + 1], to, 16);
+        if (cols[i] && next->dark) memcpy(cols[i], to, 12), cols[i][3] = 0;
     }
+    if (!cols[0]) return;
+    static const MethodInfo *m_set, *m_force;
+    if (running) {
+        void *tween = *(void **)((char *)self + CH_LSE_TWEEN);
+        if (!m_force) m_force = p_class_get_method_from_name(p_object_get_class(tween), "ForceOnUpdate", 0);
+        if (m_force) { invoke("Tween.ForceOnUpdate", m_force, tween, NULL); return; }
+    }
+    if (!m_set) m_set = p_class_get_method_from_name(p_object_get_class(self), "SetColor", 1);
+    if (m_set) { float now[4]; memcpy(now, cols[0], 16); void *a[1] = { now }; invoke("LightSwitchEventEffect.SetColor", m_set, self, a); }
+}
+static int ch_grad_find(const void *self) {
+    for (int i = 0; i < QUEST_GRADIENTS; i++) if (g_ch_grad[i].self == self) return i;
+    return -1;
+}
+static void ch_grad_end(void *self) {
+    int i = ch_grad_find(self);
+    if (i >= 0) { quest_grad_cancel(i); g_ch_grad[i].self = NULL; }
+}
+static void lt_shine(void *self, const float *rgba);
+static void ch_grad_apply(int slot, const float *rgba) {
+    struct ch_grad *g = &g_ch_grad[slot];
+    if (!g->self) return;
+    void *self = g->self;
+    memcpy(g->now, rgba, sizeof(g->now));
+    if (!quest_grad_active(slot)) g->self = NULL;
+    if (g->single) lt_shine(self, rgba);
+    else if (!g->white) ch_light_set(self, rgba, g->alpha, &g->next, true);
+}
+static void ch_grad_frame(void) {
+    for (int i = 0; i < QUEST_GRADIENTS; i++) {
+        struct ch_grad *g = &g_ch_grad[i];
+        if (g->self && g_song_time < g->t0 - 0.1f) { quest_grad_cancel(i); g->self = NULL; }
+    }
+    quest_grad_update(g_song_time, ch_grad_apply);
 }
 // ---- Chroma light ids: one event for single lights of a group ----
 // The game keeps the lights of a group in LightWithIdManager._lights[group id] (a List); the mod addresses one light
-// by an id from a table per environment. An event with light ids is not given to the game: the chosen lights are set
-// here, with own fades, because the game's fade works on the whole group.
+// by an id from a table per environment. An event type with light ids is not given to the game: its lights are set in
+// single_lights.h, with own fades, because the game's fade works on the whole group.
 // The id is translated by the mod's table of the running environment (lightid_tables.h; the environment is the name
-// of the scene that holds the "Environment" object). An id the table does not have, and every id in an environment
-// without a table, is taken as the n-th light of the list, counted from 1.
+// of the scene that holds the "Environment" object). In a group without a table the lights are counted from 1.
+// The tables count places in the list as it is before the map changes the scenery. The game takes a hidden light out
+// of its list, which moves all that come after it, so the first order is kept here (as the mod does by not letting
+// lights go). Lights that come later, those of copied objects and of shapes, get the ids after the last one.
 // ASSUMED: the game on the console registers the lights of a group in the same order as the PC game the tables
 //   were made with (the group sizes fit: 66 ring lights against table indexes 6..65); fade lasts 1.5 s and flash 0.6 s as in the game; ILightWithId.ColorWasSet is found
 //   by name on the light's class.
-// NOT DONE: `_propID` (lights grouped by position), the float value of the event.
 #include "lightid_tables.h"
 static struct { char level[96], env[64]; const struct lid_row *row[16]; unsigned logged; } g_lid;
 static void lid_setup(void) {
@@ -2100,59 +2294,81 @@ static void lid_setup(void) {
         if (!strcmp(g_lid_rows[i].env, g_lid.env) && g_lid_rows[i].group < 16) { g_lid.row[g_lid_rows[i].group] = &g_lid_rows[i]; found++; }
     slog("Chroma light ids: environment \"%s\", %u groups have a table%s", g_lid.env, found, found ? "" : " (ids are counted in the list's order)");
 }
-static int lid_index(int group, int id) {
-    lid_setup();
-    const struct lid_row *r = group >= 0 && group < 16 ? g_lid.row[group] : NULL;
-    int idx = r && id >= 1 && id <= r->n ? r->map[id - 1] : -1;
-    if (g_lid.logged < 6) { g_lid.logged++; slog("Chroma light ids: group %d id %d -> light %d of the list%s", group, id, idx >= 0 ? idx : id - 1, idx >= 0 ? " (table)" : " (no table entry)"); }
-    return idx >= 0 ? idx : id - 1;
-}
-enum { CH_ONE = 1024 };
-struct ch_one { void *light; float from[4], to[4], t0, dur; };
-static struct ch_one g_ch_one[CH_ONE];
-static unsigned g_ch_id_events, g_ch_id_missing;
-static void ch_one_send(void *light, const float *rgba) {
-    static Il2CppClass *k_last; static const MethodInfo *m_last;
-    Il2CppClass *k = p_object_get_class(light);
-    if (k != k_last) { k_last = k; m_last = p_class_get_method_from_name(k, "ColorWasSet", 1); }
-    if (!m_last) { g_ch_id_missing++; return; }
-    float col[4]; memcpy(col, rgba, 16);
-    void *a[1] = { col };
-    invoke("ILightWithId.ColorWasSet", m_last, light, a);
-}
-static void ch_one_frame(void) {
-    int top = 0;
-    for (int i = 0; i < g_ch_one_top; i++) {
-        struct ch_one *o = &g_ch_one[i];
-        if (!o->light) continue;
-        if (g_song_time < o->t0 - 0.1f) { o->light = NULL; continue; }  // the song started again: the light is gone
-        float f = o->dur > 0 ? (g_song_time - o->t0) / o->dur : 1, col[4];
-        if (f > 1) f = 1;
-        for (int k = 0; k < 4; k++) col[k] = o->from[k] + (o->to[k] - o->from[k]) * f;
-        ch_one_send(o->light, col);
-        if (f >= 1) {
-            if (g_ch_fades_logged++ < 4) slog("Chroma light ids: fade of one light ended at %.2f s (started %.2f s), final alpha %.2f", g_song_time, o->t0, col[3]);
-            o->light = NULL;
-        } else top = i + 1;
+enum { LID_ORDERS = 16, LID_LIGHTS = 1024, LID_SMALL = 1024 };
+static struct lid_order {
+    int group, n, first, last, count, version; unsigned over; void *items; bool used, started;  // first: where the later ones begin, last: the highest id
+    void *light[LID_LIGHTS]; uint32_t handle[LID_LIGHTS]; int id[LID_LIGHTS];
+    int16_t at[LID_LIGHTS];         // place in the game's list -> place here
+    int16_t of[LID_SMALL];          // 1 + place here, by id
+} g_lid_order[LID_ORDERS];
+static void lid_order_reset(void) {  // each run of a level has new lights, and its entries number them again
+    g_nlid_over = 0;
+    for (int i = 0; i < LID_ORDERS; i++) {
+        for (int k = 0; k < g_lid_order[i].n; k++) if (g_lid_order[i].handle[k]) p_gchandle_free(g_lid_order[i].handle[k]);
+        g_lid_order[i].used = false, g_lid_order[i].n = 0;
     }
-    g_ch_one_top = top;
 }
-static void ch_one_set(void *light, const float *from, const float *to, float dur) {
-    int slot = -1;
-    for (int i = 0; i < g_ch_one_top; i++) {
-        if (g_ch_one[i].light == light) { slot = i; break; }
-        if (slot < 0 && !g_ch_one[i].light) slot = i;
+static int lid_find(const struct lid_order *o, int id) {
+    if (id >= 0 && id < LID_SMALL) return o->of[id] - 1;
+    for (int i = 0; i < o->n; i++) if (o->id[i] == id) return i;
+    return -1;
+}
+static void lid_give(struct lid_order *o, int place, int id) {
+    o->id[place] = id;
+    if (id >= 0 && id < LID_SMALL) o->of[id] = (int16_t)(place + 1);
+    if (id > o->last) o->last = id;
+}
+static int lid_place(struct lid_order *o, void *light, int guess) {  // of a light; a new one is put at the end, without an id
+    if (guess < o->n && o->light[guess] == light) return guess;
+    for (int i = 0; i < o->n; i++) if (o->light[i] == light) return i;
+    if (o->n == LID_LIGHTS) return -1;
+    o->light[o->n] = light, o->handle[o->n] = p_gchandle_new(light, false), o->id[o->n] = -1;
+    return o->n++;
+}
+// Brings the order of a group up to date with the game's list (a List<ILightWithId>) and with the ids the map gave.
+static struct lid_order *lid_sync(int group, void *list) {
+    struct lid_order *o = NULL;
+    for (int i = 0; i < LID_ORDERS && !o; i++) if (g_lid_order[i].used && g_lid_order[i].group == group) o = &g_lid_order[i];
+    for (int i = 0; i < LID_ORDERS && !o; i++) if (!g_lid_order[i].used) o = memset(&g_lid_order[i], 0, sizeof(*o)), o->group = group, o->used = true;
+    if (!o) return NULL;
+    void *items = list ? *(void **)((char *)list + 0x10) : NULL;
+    const int count = !items ? 0 : ME_I(list, 0x18) < LID_LIGHTS ? ME_I(list, 0x18) : LID_LIGHTS, version = list ? ME_I(list, 0x1C) : 0;
+    if (o->started && o->items == items && o->count == count && o->version == version && o->over == g_nlid_over) return o;
+    void **now = items ? (void **)((char *)items + 0x20) : NULL;
+    if (!o->started && count) {
+        const struct lid_row *r = group >= 0 && group < 16 ? g_lid.row[group] : NULL;
+        for (int i = 0; i < count; i++) {  // the places have to be the list's, also behind an empty one
+            o->light[i] = now[i], o->handle[i] = now[i] ? p_gchandle_new(now[i], false) : 0, o->id[i] = -1;
+            if (!r) lid_give(o, i, i + 1);
+        }
+        o->n = count;
+        for (int k = 0; r && k < r->n; k++) {
+            if (r->map[k] >= 0 && r->map[k] < count) lid_give(o, r->map[k], k + 1);
+            else if (r->map[k] >= 0 && k + 1 > o->last) o->last = k + 1;
+        }
     }
-    if (dur <= 0) { if (slot >= 0 && g_ch_one[slot].light == light) g_ch_one[slot].light = NULL; ch_one_send(light, to); return; }
-    if (slot < 0) { if (g_ch_one_top == CH_ONE) { ch_one_send(light, to); return; } slot = g_ch_one_top; }
-    if (slot >= g_ch_one_top) g_ch_one_top = slot + 1;
-    struct ch_one *o = &g_ch_one[slot];
-    o->light = light; memcpy(o->from, from, 16); memcpy(o->to, to, 16); o->t0 = g_song_time; o->dur = dur;
-    ch_one_send(light, from);
+    for (; o->over < g_nlid_over; o->over++) {  // as in the mod, an id that is taken becomes the next free one
+        if (g_lid_over[o->over].group != group) continue;
+        const int place = lid_place(o, g_lid_over[o->over].light, 0);
+        if (place < 0) continue;
+        for (int k = 0; k < LID_SMALL; k++) if (o->of[k] == place + 1) o->of[k] = 0;
+        o->id[place] = -1;
+        int id = g_lid_over[o->over].id;
+        while (lid_find(o, id) >= 0) id++;
+        lid_give(o, place, id);
+    }
+    for (int i = 0; i < count; i++) {
+        o->at[i] = (int16_t)(now[i] ? lid_place(o, now[i], i) : -1);
+        if (o->at[i] >= 0 && o->started && o->id[o->at[i]] < 0 && o->at[i] >= o->first) lid_give(o, o->at[i], o->last + 1);
+    }
+    if (!o->started && count) o->first = o->n, o->started = true;
+    o->items = items, o->count = count, o->version = version;
+    return o;
 }
-static void ch_so_color(void *so, float *out) {
-    Il2CppObject *b = so ? call0(so, "get_color") : NULL;
-    if (b) memcpy(out, (char *)b + 0x10, 16); else { out[0] = out[1] = out[2] = 1; out[3] = 0.75f; }
+static int lid_index(const struct lid_order *o, int id) {  // -> place in the order, or -1: no light has this id
+    const int place = lid_find(o, id);
+    if (g_lid.logged < 6) { g_lid.logged++; slog("Chroma light ids: group %d id %d -> light %d of %d", o->group, id, place, o->n); }
+    return place;
 }
 // `_propID` (legacy): the lights of a group in sets, one set per ring for lights that sit on a ring, else one set per
 // distance along the track. The mod numbers ring sets by the ring's place in the ring manager.
@@ -2210,64 +2426,7 @@ static const uint8_t *ch_prop_sets(void *list, void *items, int count, int *sets
     *sets = nkey;
     return g_ch_prop[slot].set;
 }
-static void ch_one_apply(void *light, int kind, const float *dark, const float *normal, const float *high) {
-    if (kind == 0) ch_one_set(light, dark, dark, 0);
-    else if (kind == 2) ch_one_set(light, high, normal, 0.6f);
-    else if (kind == 3) ch_one_set(light, high, dark, 1.5f);
-    else ch_one_set(light, normal, normal, 0);
-}
-static void ch_light_ids(void *self, const struct ev_col *e) {
-    void *mgr = *(void **)((char *)self + CH_LSE_MANAGER);
-    void *arr = mgr ? *(void **)((char *)mgr + CH_LWM_LIGHTS) : NULL;
-    int group = ME_I(self, CH_LSE_LIGHTS_ID), ngroups = arr ? ME_I(arr, 0x18) : 0;
-    void *list = arr && group >= 0 && group < ngroups ? ((void **)((char *)arr + 0x20))[group] : NULL;
-    void *items = list ? *(void **)((char *)list + 0x10) : NULL;
-    int count = list && items ? ME_I(list, 0x18) : 0;
-    int v = e->value, kind = v <= 0 ? 0 : (v - 1) % 4 + 1;  // 0 off, 1 on, 2 flash, 3 fade, 4 transition
-    float normal[4], high[4], off = ME_F(self, CH_LSE_OFF_INTENSITY);
-    if (e->own_col) { memcpy(normal, e->col, 16); memcpy(high, e->col, 16); high[3] *= 1.2f; }
-    else if (v >= 9) { normal[0] = normal[1] = normal[2] = 1; normal[3] = 0.75f; memcpy(high, normal, 16); high[3] = 1; }
-    else {
-        // VERIFIED on the console (the game's own tween for plain events): values 1-4 take _lightColor0 (0x20),
-        // values 5-8 take _lightColor1 (0x28).
-        int boost = *(uint8_t *)((char *)self + CH_LSE_BOOST) ? 2 : 0, one = v >= 5 && v <= 8 ? 1 : 0;
-        const int32_t lc[4] = { CH_LSE_LIGHT0, CH_LSE_LIGHT1, CH_LSE_LIGHT0_BOOST, CH_LSE_LIGHT1_BOOST }, hc[4] = { CH_LSE_HIGH0, CH_LSE_HIGH1, CH_LSE_HIGH0_BOOST, CH_LSE_HIGH1_BOOST };
-        ch_so_color(*(void **)((char *)self + lc[boost + one]), normal);
-        ch_so_color(*(void **)((char *)self + hc[boost + one]), high);
-    }
-    float dark[4] = { normal[0], normal[1], normal[2], kind == 0 ? off * normal[3] : 0 };
-    if (kind == 0) dark[3] = off;
-    unsigned done = 0;
-    int nsets = 0;
-    const uint8_t *sets = e->prop && count > 0 ? ch_prop_sets(list, items, count, &nsets) : NULL;
-    unsigned rounds = e->prop ? (unsigned)(count > CH_PROP_LIGHTS ? CH_PROP_LIGHTS : count) : e->id_count;
-    for (unsigned i = 0; i < rounds; i++) {
-        int idx; void *forced = NULL;
-        if (e->prop) {  // every light whose set is named by the event
-            bool hit = false;
-            for (unsigned j = 0; j < e->id_count && e->id_first + j < g_ev_nids && !hit; j++) hit = g_ev_ids[e->id_first + j] == sets[i];
-            if (!hit) continue;
-            idx = (int)i;
-        } else {
-            if (e->id_first + i >= g_ev_nids) break;
-            idx = lid_index(group, (int)g_ev_ids[e->id_first + i]);
-            for (unsigned o = 0; o < g_nlid_over; o++) {  // every light a component entry gave this id; the last one goes on below
-                if (g_lid_over[o].group != group || g_lid_over[o].id != (int)g_ev_ids[e->id_first + i]) continue;
-                if (forced) { ch_one_apply(forced, kind, dark, normal, high); done++; }
-                forced = g_lid_over[o].light;
-            }
-        }
-        if (!forced && (idx < 0 || idx >= count)) continue;
-        void *light = forced ? forced : ((void **)((char *)items + 0x20))[idx];
-        if (!light) continue;
-        ch_one_apply(light, kind, dark, normal, high);
-        done++;
-    }
-    g_ch_id_events++;
-    if (g_ch_id_logged++ < 6) slog("Chroma light %s: event type %d value %d, group %d has %d lights, %u ids in the event, %u lights set, "
-                                   "colour %.2f %.2f %.2f %.2f (%s)", e->prop ? "prop ids" : "ids", e->type, e->value, group, count, e->id_count, done, normal[0],
-                                   normal[1], normal[2], normal[3], e->own_col ? "from the map" : "of the game");
-}
+#include "single_lights.h"
 // ---- Chroma: ring rotation and laser extras ----
 // Rings (the mod's TriggerRotation): an event with extras is not given to the game; the rotation is started here
 // with the game's own values where the map gives none.
@@ -2332,35 +2491,82 @@ static void hk_ChLaser(void *self, void *ev, void *mi) {
     if (g_ch_laser_n++ < 6) slog("Chroma laser: event type %d value %d, speed %.1f -> %.1f degrees per second%s (flags 0x%x)", e->type, e->value,
                                  speed, ME_F(self, CH_LASER_SPEED), kept ? ", position kept" : "", e->x.f);
 }
+static void ch_grad_start(void *self, const struct ev_col *e, const float alpha[4], bool white, bool single, const struct ch_next *next, float *initial) {
+    float bpm = g_tk.bpm > 0 ? g_tk.bpm : 120;
+    for (int j = 0; j < g_nbpm && g_bpm[j].sec <= g_song_time; j++) bpm = g_bpm[j].bpm;
+    for (int i = 0; i < QUEST_GRADIENTS; i++) if (!g_ch_grad[i].self) {
+        quest_grad_add(i, e->g.from, e->g.to, e->time, g_song_time, e->g.beats, bpm, e->g.ease, initial);
+        if (quest_grad_active(i)) {
+            struct ch_grad *g = &g_ch_grad[i];
+            g->self = self; g->t0 = e->time; g->white = white; g->single = single; g->next = *next;
+            memcpy(g->alpha, alpha, sizeof(g->alpha)); memcpy(g->now, initial, sizeof(g->now));
+        }
+        if (g_ch_grads++ < 4) slog("Chroma gradient: event type %d, %.2f beats, %.2f %.2f %.2f -> %.2f %.2f %.2f, light alpha %.2f", e->type,
+                                   e->g.beats, e->g.from[0], e->g.from[1], e->g.from[2], e->g.to[0], e->g.to[1], e->g.to[2], alpha[0]);
+        break;
+    }
+}
+static void lt_shine(void *self, const float *rgba) {  // a gradient's colour of this moment
+    const int effect = lt_effect(self);
+    if (effect < 0) return;
+    g_lt_effect[effect].own = true, memcpy(g_lt_effect[effect].col, rgba, 16);
+    lt_refresh(self);
+}
 static void hk_ChLight(void *self, void *ev, void *mi) {
     const struct ev_col *e = self ? ev_get(ev) : NULL;
-    if (e && e->id_count) { ch_light_ids(self, e); return; }
+    const int type = self && ev ? ME_I(ev, BEV_TYPE) : -1;
+    if (type >= 0 && type < 64 && (g_ev_single >> type & 1)) {
+        const int effect = lt_effect(self);
+        if (e && e->own_col) {
+            static const float full[4] = { 1, 1, 1, 1 };
+            static const struct ch_next none;
+            float col[4]; memcpy(col, e->col, 16);
+            ch_grad_end(self);
+            if (e->g.on) ch_grad_start(self, e, full, false, true, &none, col);
+            if (effect >= 0) g_lt_effect[effect].own = true, memcpy(g_lt_effect[effect].col, col, 16);
+            g_ev_applied++;
+        } else if (effect >= 0 && ch_grad_find(self) < 0) g_lt_effect[effect].own = false;
+        lt_event(self, ev, e);
+        return;
+    }
     o_ChLight(self, ev, mi);
-    if (!self) return;
-    for (int i = 0; i < 32; i++) if (g_ch_grad[i].self == self) g_ch_grad[i].self = NULL;
+    if (!self || !ev) return;
+    const bool white = ch_white(ME_I(ev, BEV_VALUE));
     void *tween = *(void **)((char *)self + CH_LSE_TWEEN);
+    const struct ch_next next = ch_light_next(self, ev);
     if (!e || !e->own_col) {
+        int slot = ch_grad_find(self);
+        if (slot >= 0) {
+            struct ch_grad *g = &g_ch_grad[slot];
+            ch_light_alpha(self, g->alpha); g->white = white; g->next = next;
+            if (!white) { ch_light_set(self, g->now, g->alpha, &next, false); return; }
+        }
+        if (next.on) ch_light_set(self, NULL, NULL, &next, false);
         static unsigned plain;
         if (g_ev_orig.e && tween && plain++ < 24) {
             const float *f = (const float *)((char *)tween + TW_FROM), *t = (const float *)((char *)tween + TW_TO);
-            slog("light without own colour at %.2f s: event value %d, game colour %.2f %.2f %.2f %.2f -> %.2f %.2f %.2f %.2f", g_song_time, ev ? ME_I(ev, BEV_VALUE) : -1,
+            slog("light without own colour at %.2f s: event value %d, game colour %.2f %.2f %.2f %.2f -> %.2f %.2f %.2f %.2f", g_song_time, ME_I(ev, BEV_VALUE),
                  f[0], f[1], f[2], f[3], t[0], t[1], t[2], t[3]);
         }
         return;
     }
-    float base_a = tween ? ME_F(tween, TW_FROM + 12) : 1;
-    ch_light_set(self, e->col, -1);
-    if (e->g.on) {
-        for (int i = 0; i < 32; i++) if (!g_ch_grad[i].self) {
-            g_ch_grad[i] = (struct ch_grad){ self, e->g, g_song_time, base_a };
-            if (g_ch_grads++ < 4) slog("Chroma gradient: event type %d, %.2f beats, %.2f %.2f %.2f -> %.2f %.2f %.2f, light alpha %.2f", e->type,
-                                       e->g.beats, e->g.from[0], e->g.from[1], e->g.from[2], e->g.to[0], e->g.to[1], e->g.to[2], base_a);
-            break;
-        }
-    }
+    ch_grad_end(self);
+    float alpha[4], initial[4];
+    ch_light_alpha(self, alpha), memcpy(initial, e->col, sizeof(initial));
+    if (e->g.on) ch_grad_start(self, e, alpha, white, false, &next, initial);
+    if (!white) ch_light_set(self, initial, alpha, &next, false);
+    else if (next.on) ch_light_set(self, NULL, NULL, &next, false);
     g_ev_applied++;
     if (g_ev_logged++ < 6) slog("Chroma light (%u copies tracked, %u not tracked, table emptied %u times): event type %d value %d -> %.2f %.2f %.2f",
                                 g_ev_copies, g_ev_lost, g_ev_rounds, e->type, e->value, e->col[0], e->col[1], e->col[2]);
+}
+// The boost colours come or go: the game changes the colours of its fade, which lights with own fades have no part in.
+typedef void (*LightBoost_t)(void *self, void *ev, const MethodInfo *m);
+static LightBoost_t o_LightBoost;
+static void hk_LightBoost(void *self, void *ev, const MethodInfo *m) {
+    o_LightBoost(self, ev, m);
+    const int type = self ? ME_I(self, CH_LSE_EVENT) : -1;
+    if (type >= 0 && type < 64 && (g_ev_single >> type & 1)) lt_refresh(self);
 }
 
 // Arcs and chains of a version 3 file: the game's SliderData objects are matched to the file's `sliders` and
@@ -2468,7 +2674,7 @@ static void nx_converted(void *r, void *save) {
     int ci = nx_bind_get(save);
     if (ci < 0) return;
     struct nx_cd masked = g_nx.cds[ci];
-    if (!g_nx_noodle) masked.flags &= NX_F_COLOR | NX_F_NOSPAWNFX;
+    if (!g_nx_noodle) masked.flags &= NX_F_CHROMA;
     if (!masked.flags) return;
     const struct nx_cd *cd = &masked;
     bool note = is_class(r, "NoteData", &g_k_note);
@@ -2489,7 +2695,8 @@ static void nx_converted(void *r, void *save) {
     struct nx_entry e = { r, keep, ME_F(r, NX_OBJ_BEAT), cd->px, cd->py, cd->sw, cd->sh, cd->fx, cd->fy,
                           { cd->col[0], cd->col[1], cd->col[2], cd->col[3] }, cd->njs, cd->off,
                           { cd->rot[0], cd->rot[1], cd->rot[2] }, { cd->lrot[0], cd->lrot[1], cd->lrot[2] }, cd->anim, { cd->track[0], cd->track[1], cd->track[2], cd->track[3] } };
-    e.sl = cd->sl;
+    e.sl = cd->sl; e.link = cd->link; memcpy(e.size, cd->size, 12);
+    if (e.flags & NX_F_SIZE) g_nx_sized = true;
     nx_tab_put(&e);
 }
 
@@ -2679,7 +2886,7 @@ static void hk_NxNoteStartJump(void *self, void *mi) {
 //   offset, floors at 0.25; half jump duration = beat * that; spawn ahead = half jump duration + 0.5.
 // ASSUMED: the spawn controller reads spawnAheadTime after Init returned (raised here when an object needs more);
 //   plain pointer stores into game objects are safe for the collector (the plugin does that elsewhere).
-// NOT DONE: sliders, the mirrored copies, ObstacleScaleUp; speed events do not reach the second provider.
+// NOT DONE: the mirrored copies, ObstacleScaleUp; speed events do not reach the second provider.
 enum { MV_SIZE = 0xB8, MV_CLONES = 256 };
 typedef struct { float x, y, z; } mv_vec3;
 static struct {
@@ -2868,7 +3075,9 @@ static void en_set(void *obj, const char *method, const float *v, int floats) {
 static bool g_en_pending;
 // Objects of the environment that follow a track (`_track` of an entry): AnimateTrack moves, turns and scales them.
 enum { EN_TRACKED = 1024 };
-static struct { void *t; uint16_t track; } g_en_tracked[EN_TRACKED];
+static struct { void *t; uint16_t track[NX_TRACKS], parent; } g_en_tracked[EN_TRACKED];  // parent: the track it hangs under now
+enum { EN_HOLDERS = 1024 };  // One for each parent track with scenery. MEASURED: a map with 173.
+static void holders_reset(void);
 static struct { void *fog, *tube; } g_en_tcomp[EN_TRACKED];  // component arrays of a tracked object, looked up on first use (kept by a gc handle)
 static uint32_t g_en_thandle[EN_TRACKED][2];
 static uint8_t g_en_tlooked[EN_TRACKED];
@@ -2882,6 +3091,7 @@ static void en_tracked_reset(void) {
         g_en_tlooked[i] = 0; g_en_tcomp[i].fog = g_en_tcomp[i].tube = NULL; g_en_tlast[i].mask = 0;
     }
     g_en_ntracked = 0; g_nfog = 0; g_cm_logged = 0;
+    holders_reset();
 }
 // Adds a copied object and its children to the list, so that later entries find them by path.
 static void en_add_tree(void *t, int depth) {
@@ -3106,6 +3316,7 @@ static bool en_clone_allowed(unsigned attempts) { return attempts < EN_CLONES &&
 typedef struct { float x, y, z; } an_v3;
 typedef struct { float x, y, z, w; } an_q;
 static struct { bool ready; an_v3 (*get_pos)(void *, const MethodInfo *); void (*set_pos)(void *, an_v3, const MethodInfo *);
+                void (*set_wpos)(void *, an_v3, const MethodInfo *); void (*set_wrot)(void *, an_q, const MethodInfo *); const MethodInfo *m_set_wpos, *m_set_wrot;
                 void (*set_rot)(void *, an_q, const MethodInfo *); void (*set_scale)(void *, an_v3, const MethodInfo *);
                 void *(*get_tr)(void *, const MethodInfo *);
                 const MethodInfo *m_get_pos, *m_set_pos, *m_set_rot, *m_set_scale, *m_get_tr; } g_tr;
@@ -3119,11 +3330,14 @@ static bool an_transform_api(void *component) {
     g_tr.m_set_pos = p_class_get_method_from_name(k, "set_localPosition", 1);
     g_tr.m_set_rot = p_class_get_method_from_name(k, "set_localRotation", 1);
     g_tr.m_set_scale = p_class_get_method_from_name(k, "set_localScale", 1);
-    if (!g_tr.m_get_pos || !g_tr.m_set_pos || !g_tr.m_set_rot || !g_tr.m_set_scale) return false;
+    g_tr.m_set_wpos = p_class_get_method_from_name(k, "set_position", 1);
+    g_tr.m_set_wrot = p_class_get_method_from_name(k, "set_rotation", 1);
+    if (!g_tr.m_get_pos || !g_tr.m_set_pos || !g_tr.m_set_rot || !g_tr.m_set_scale || !g_tr.m_set_wpos || !g_tr.m_set_wrot) return false;
+    g_tr.set_wpos = *(void **)g_tr.m_set_wpos; g_tr.set_wrot = *(void **)g_tr.m_set_wrot;
     // the first field of a MethodInfo is the address of the compiled method
     g_tr.get_tr = *(void **)g_tr.m_get_tr; g_tr.get_pos = *(void **)g_tr.m_get_pos; g_tr.set_pos = *(void **)g_tr.m_set_pos;
     g_tr.set_rot = *(void **)g_tr.m_set_rot; g_tr.set_scale = *(void **)g_tr.m_set_scale;
-    g_tr.ready = g_tr.get_tr && g_tr.get_pos && g_tr.set_pos && g_tr.set_rot && g_tr.set_scale;
+    g_tr.ready = g_tr.set_wpos && g_tr.set_wrot && g_tr.get_tr && g_tr.get_pos && g_tr.set_pos && g_tr.set_rot && g_tr.set_scale;
     slog("Noodle animation: transform methods %s (get_transform %p, set_localPosition %p)", g_tr.ready ? "ready" : "MISSING",
          (void *)g_tr.get_tr, (void *)g_tr.set_pos);
     return g_tr.ready;
@@ -3239,7 +3453,7 @@ static void *en_shape(const struct en_entry *e) {
     void *ar[2] = { t_rend, &yes }, *ac[2] = { t_coll, &yes };
     void *rend = t_rend && m_gcic ? invoke("GetComponentInChildren", m_gcic, t, ar) : NULL;
     void *coll = t_coll && m_gcic ? invoke("GetComponentInChildren", m_gcic, t, ac) : NULL;
-    if (coll) {  // the mod removes the collider unless the map asks for collision
+    if (coll && !e->gsolid) {  // the mod removes the collider unless the map asks for collision
         if (!m_enable) m_enable = p_class_get_method_from_name(p_object_get_class(coll), "set_enabled", 1);
         bool off = false; void *ae[1] = { &off };
         if (m_enable) invoke("Collider.set_enabled", m_enable, coll, ae);
@@ -3261,8 +3475,12 @@ static void *en_shape(const struct en_entry *e) {
             if (!g_mat[id - 1].obj && (g_mat[id - 1].obj = en_material(g_mat[id - 1].shader, g_mat[id - 1].col, g_mat[id - 1].kw)))
                 g_mat_handle[id - 1] = p_gchandle_new(g_mat[id - 1].obj, false);
             mat = g_mat[id - 1].obj;
+            mat_track_add(mat, g_mat[id - 1].track, g_mat[id - 1].shader, g_mat[id - 1].kw);
         }
-    } else mat = en_material(e->gshader, e->gcol, e->gkw);
+    } else {
+        mat = en_material(e->gshader, e->gcol, e->gkw);
+        mat_track_add(mat, e->gtrack, e->gshader, e->gkw);
+    }
     if (rend && mat) {
         if (!m_setmat) m_setmat = p_class_get_method_from_name(p_object_get_class(rend), "set_sharedMaterial", 1);
         void *am[1] = { mat };
@@ -3272,6 +3490,60 @@ static void *en_shape(const struct en_entry *e) {
     if (e->gmat) { uint16_t id = mat_find(e->id, (int)strlen(e->id)); shader = id ? g_mat[id - 1].shader : 0; }
     if (shader && rend && o_BoxRefresh) en_shape_light(go, t, rend);
     return t;
+}
+// The game's scripts get what they need from the level's container (Zenject), which a copy has never seen. Without it a
+// script of the copy uses an empty reference as soon as it starts, and the game is gone (As The World Caves In), and
+// the lights of the copy belong to no light manager. So every script of a copy is given to the container, as in the mod.
+static void *en_container(void) {
+    Il2CppClass *k = find_class_any("GameplayCoreInstaller");
+    void *all = k ? objects_of(k) : NULL;
+    for (int i = 0; all && i < ME_I(all, 0x18); i++) {
+        void *o = ((void **)((char *)all + 0x20))[i], *c = o ? call0(o, "get_Container") : NULL;
+        if (c) return c;
+    }
+    return NULL;
+}
+static void en_switch(void *script, bool on) {
+    const MethodInfo *m = p_class_get_method_from_name(p_object_get_class(script), "set_enabled", 1);
+    void *a[1] = { &on };
+    if (m) invoke("Behaviour.set_enabled", m, script, a);
+}
+static unsigned en_inject(void *container, const MethodInfo *m, void *t) {  // -> scripts that the container refused
+    static void *t_script;
+    void *arr = en_comps(t, "UnityEngine.MonoBehaviour", &t_script);
+    unsigned refused = 0;
+    for (int i = 0; arr && i < ME_I(arr, 0x18); i++) {
+        void *c = ((void **)((char *)arr + 0x20))[i], *a[1] = { c };
+        if (!c) continue;
+        Il2CppObject *exc = NULL;
+        const char *name = cls_name(c);
+        p_runtime_invoke(m, container, a, &exc);
+        if (exc) {  // one that is switched off does not start
+            if (refused++ < 3) slog("Chroma environment: %s of a copy stays off, the game has not what it needs (%s)", name, cls_name(exc));
+            en_switch(c, false);
+        } else if (!strcmp(name, "LightPairRotationEventEffect") || !strcmp(name, "ParticleSystemEventEffect")) en_switch(c, true);  // these switch themselves off when they start, and a copy is made of one that has started
+    }
+    return refused;
+}
+static void lid_begin(void *t_env) {  // the order of the lights before the map changes the scenery
+    static void *t_one, *t_many;
+    void *manager = NULL;
+    for (int k = 0; k < 2 && !manager; k++) {
+        void *arr = k ? en_comps(t_env, "LightWithIds", &t_many) : en_comps(t_env, "LightWithIdMonoBehaviour", &t_one);
+        for (int i = 0; arr && i < ME_I(arr, 0x18) && !manager; i++) {
+            void *c = ((void **)((char *)arr + 0x20))[i];
+            if (c) manager = *(void **)((char *)c + (k ? CH_LWS_MANAGER : CH_LMB_MANAGER));
+        }
+    }
+    void *lists = manager ? *(void **)((char *)manager + CH_LWM_LIGHTS) : NULL;
+    lid_order_reset();
+    lid_setup();
+    int groups = 0, lights = 0;
+    for (int g = 0; lists && g < ME_I(lists, 0x18) && groups < LID_ORDERS; g++) {
+        void *list = ((void **)((char *)lists + 0x20))[g];
+        if (list && ME_I(list, 0x18) > 0) groups++, lights += ME_I(list, 0x18), lid_sync(g, list);
+    }
+    slog("Chroma light ids: %d lights in %d groups before the scenery is changed%s", lights, groups, manager ? "" : " (no light manager)");
 }
 static void en_apply(void) {
     if (!g_en.n) return;
@@ -3362,8 +3634,13 @@ static void en_apply(void) {
         if (g_mat_handle[i]) { p_gchandle_free(g_mat_handle[i]); g_mat_handle[i] = 0; }
         if (i < g_nmat) g_mat[i].obj = NULL;
     }
-    unsigned shapes = 0, shape_fail = 0, attempts = 0;
-    bool clone_limit = false;
+    unsigned shapes = 0, shape_fail = 0, attempts = 0, refused = 0;
+    bool clone_limit = false, copying = false;
+    for (unsigned k = 0; k < g_en.n && !copying; k++) copying = g_en.e[k].dup > 0;
+    void *container = copying ? en_container() : NULL;
+    const MethodInfo *m_inject = container ? p_class_get_method_from_name(p_object_get_class(container), "Inject", 1) : NULL;
+    if (copying && !m_inject) slog("Chroma environment: NO COPIES are made, the level's container was not found");
+    lid_begin(t_env);
     for (unsigned k = 0; k < g_en.n; k++) {
         const struct en_entry *e = &g_en.e[k];
         unsigned hits = 0;
@@ -3374,7 +3651,7 @@ static void en_apply(void) {
             shapes++;
             en_props(e, t, unit);
             if (k < 8) slog("Chroma environment: entry %u (a shape) took %lu us", k, (unsigned long)(sceKernelGetProcessTime() - te));
-            if (e->track && g_en_ntracked < EN_TRACKED) { g_en_tracked[g_en_ntracked].t = t; g_en_tracked[g_en_ntracked++].track = e->track; tracked++; }
+            if (e->track[0] && g_en_ntracked < EN_TRACKED) { g_en_tracked[g_en_ntracked].t = t; g_en_tracked[g_en_ntracked].parent = 0; memcpy(g_en_tracked[g_en_ntracked++].track, e->track, sizeof(e->track)); tracked++; }
             continue;
         }
         int limit = g_ens.n;  // copies made by this entry are not matched by it
@@ -3387,7 +3664,7 @@ static void en_apply(void) {
             hits++;
             void *targets[201]; int nt = 0;
             if (!e->dup) targets[nt++] = g_ens.tr[i];
-            for (int d = 0; d < e->dup; d++) {  // the copies take the entry's properties, the original stays as it is
+            for (int d = 0; m_inject && d < e->dup; d++) {  // the copies take the entry's properties, the original stays as it is
                 if (!en_clone_allowed(attempts)) { clone_limit = true; break; }
                 attempts++;
                 void *go = call0(g_ens.tr[i], "get_gameObject"), *parent = call0(g_ens.tr[i], "get_parent"), *copy = NULL;
@@ -3397,21 +3674,22 @@ static void en_apply(void) {
                 void *ct = copy ? call0(copy, "get_transform") : NULL;
                 if (!ct) continue;
                 copies++; targets[nt++] = ct;
+                refused += en_inject(container, m_inject, ct);
                 en_add_tree(ct, 0);
             }
             for (int ti = 0; ti < nt; ti++) {
                 void *t = targets[ti];
                 en_props(e, t, unit);
-                if (e->track && g_en_ntracked < EN_TRACKED) { g_en_tracked[g_en_ntracked].t = t; g_en_tracked[g_en_ntracked++].track = e->track; tracked++; }
+                if (e->track[0] && g_en_ntracked < EN_TRACKED) { g_en_tracked[g_en_ntracked].t = t; g_en_tracked[g_en_ntracked].parent = 0; memcpy(g_en_tracked[g_en_ntracked++].track, e->track, sizeof(e->track)); tracked++; }
             }
         }
         changed += hits;
         if (!hits) no_match++;
         if (k < 8) slog("Chroma environment: entry %u \"%.60s\" (method %d, flags 0x%x, %u copies each, track %u) -> %u objects, %lu us", k, e->id, e->method,
-                        e->flags, e->dup, e->track, hits, (unsigned long)(sceKernelGetProcessTime() - te));
+                        e->flags, e->dup, e->track[0], hits, (unsigned long)(sceKernelGetProcessTime() - te));
     }
     if (clone_limit) slog("Chroma environment: skipped further copies after %u attempts (%d transforms)", attempts, g_ens.n);
-    if (copies || tracked || shapes || shape_fail) slog("Chroma environment: %u copies made, %u shapes made (%u failed), %u objects follow a track", copies, shapes, shape_fail, tracked);
+    if (copies || tracked || shapes || shape_fail) slog("Chroma environment: %u copies made (%u of their scripts stay off), %u shapes made (%u failed), %u objects follow a track", copies, refused, shapes, shape_fail, tracked);
     slog("Chroma environment: %u entries on %d environment objects (of %d transforms): %u changes, %u entries matched nothing; %u entries "
          "had parts NOT SUPPORTED; took %lu ms (listing %lu ms)", g_en.n, in_scene, n, changed, no_match, g_en.other,
          (unsigned long)((sceKernelGetProcessTime() - t0) / 1000), (unsigned long)((t_scan - t0) / 1000));
@@ -3492,6 +3770,9 @@ static void hk_MvInit(void *self, float start_half, float max_half, float njs, f
     o_MvInit(self, start_half, max_half, njs, min_rel, bpm, type, value, centre, forward, mi);
     en_tracked_reset();
     g_ds_reset = true;
+    ch_light_reset();
+    lid_order_reset();
+    more_reset();
     if (g_wr_n) { slog("wall performance: %u wall objects had their renderers looked up, %u times a thin wall was set", g_wr_n, g_wr_thin); memset(g_wr, 0, sizeof(g_wr)); }
     g_wr_n = g_wr_thin = 0;
     if (g_pf_skipped) slog("wall performance: %u wall updates of hidden walls were skipped in the last level", g_pf_skipped);
@@ -3579,28 +3860,32 @@ typedef void (*NxNoteInit_t)(void *self, void *data, void *spawn, float end_rota
 static NxNoteInit_t o_NxNoteInit;
 static void nx_quat_mul(const float *a, const float *b, float *o);
 static void tk_advance(void) {
-    if (!g_tk.nev) return;
+    if (!g_tk.nev || !g_tk.st) return;
     float beat = bpm_beat(g_song_time, g_tk.bpm);
     if (beat < g_tk.beat - 0.25f) tk_reset();  // the song started again
     g_tk.beat = beat;
     while (g_tk.cur < g_tk.nev && g_tk.ev[g_tk.cur].beat <= beat) {
         const struct tk_event *ev = &g_tk.ev[g_tk.cur++];
-        if (!ev->track || ev->track > TK_MAX) continue;
+        if (!ev->track || ev->track > g_tk.stcap) continue;
         struct tk_state *s = &g_tk.st[ev->track - 1];
-        if (ev->kind == TK_PLAYER) { g_tk.player = ev->track; continue; }
+        if (ev->kind == TK_PLAYER) { if (ev->option) g_tk.part[ev->option] = ev->track; else g_tk.player = ev->track; continue; }
+        if (ev->kind == TK_FOG) { g_tk.fog = ev->track; continue; }
         if (ev->kind == TK_PARENT) {
-            if (ev->parent && ev->parent <= TK_MAX && ev->parent != ev->track) { s->parent = ev->parent; g_tk.st[ev->parent - 1].self = ev->anim; }
+            if (ev->parent && ev->parent <= g_tk.stcap && ev->parent != ev->track) { s->parent = ev->parent; s->stays = ev->option; g_tk.st[ev->parent - 1].self = ev->anim; }
             continue;
         }
         if (!ev->anim || ev->anim > g_an_nobjs) continue;
         const struct an_obj *o = &g_an_objs[ev->anim - 1];
         for (int p = 0; p < AN_PROPS; p++) {
-            if (!o->count[p]) continue;
+            if (!o->count[p]) {
+                if (o->first[p] == AN_CLEAR) { if (ev->kind == TK_PATH) s->path[p] = s->blend[p].prev = 0; else s->act[p].anim = 0; }
+                continue;
+            }
             if (ev->kind == TK_PATH) {
                 s->blend[p].prev = s->path[p]; s->blend[p].beat = ev->beat; s->blend[p].dur = ev->dur; s->blend[p].ease = ev->ease;
                 s->path[p] = ev->anim;
             }
-            else { s->act[p].anim = ev->anim; s->act[p].beat = ev->beat; s->act[p].dur = ev->dur; s->act[p].ease = ev->ease; }
+            else { s->act[p].anim = ev->anim; s->act[p].beat = ev->beat; s->act[p].dur = ev->dur; s->act[p].repeat = ev->repeat; s->act[p].ease = ev->ease; }
         }
     }
 }
@@ -3617,6 +3902,7 @@ static float tk_frac(float beat, float dur) {
 static bool tk_act(const struct tk_state *s, int prop, bool quat, float *v) {
     if (!s->act[prop].anim) return false;
     float tt = tk_frac(s->act[prop].beat, s->act[prop].dur);
+    if (tt > 1 && tt < (float)s->act[prop].repeat + 1) tt -= floorf(tt);  // tracks-rs, EventTiming::repeated_progress; the last value stays
     tt = an_ease(s->act[prop].ease, tt < 0 ? 0 : tt > 1 ? 1 : tt);
     return an_eval(s->act[prop].anim, prop, tt, quat, v);
 }
@@ -3627,12 +3913,34 @@ static void an_rotate(const float *q, const float *v, float *o);
 static void tk_track_xf(uint16_t track, float *pos, float *rot, float *sc) {
     pos[0] = pos[1] = pos[2] = 0; rot[0] = rot[1] = rot[2] = 0; rot[3] = 1; sc[0] = sc[1] = sc[2] = 1;
     uint16_t chain[8]; int n = 0;
-    for (uint16_t t = track; t && t <= TK_MAX && n < 8; t = g_tk.st[t - 1].parent) chain[n++] = t;
+    if (!g_tk.st) return;
+    for (uint16_t t = track; t && t <= g_tk.stcap && n < 8; t = g_tk.st[t - 1].parent) chain[n++] = t;
     for (int i = n - 1; i >= 0; i--) {  // from the outermost parent inwards
         const struct tk_state *s = &g_tk.st[chain[i] - 1];
         // as the mod (ParentObject.Update): the parent's own rotation also turns its position; the local rotation
         // comes after and turns only the children
         float lp[3] = { 0, 0, 0 }, lr[4] = { 0, 0, 0, 1 }, ll[4] = { 0, 0, 0, 1 }, ls[3] = { 1, 1, 1 }, v[4];
+        if (!g_tk.v2) {
+            // Version 3 (Heck's TransformController): metres, and a value of the track takes the place of the one the event gave. `position` and
+            // `rotation` are those in the world, whatever the parent is.
+#define NOW(prop, quat) (tk_act(s, prop, quat, v) || (s->self && an_eval(s->self, prop, 0, quat, v)))
+            const bool own_p = tk_act(s, AN_LPOS, false, v) || tk_act(s, AN_WPOS, false, v), own_r = tk_act(s, AN_LROT, true, v) || tk_act(s, AN_WROT, true, v);
+            const bool world_p = own_p ? !tk_act(s, AN_LPOS, false, v) : !(s->self && an_eval(s->self, AN_LPOS, 0, false, v)) && s->self && an_eval(s->self, AN_WPOS, 0, false, v);
+            const bool world_r = own_r ? !tk_act(s, AN_LROT, true, v) : !(s->self && an_eval(s->self, AN_LROT, 0, true, v)) && s->self && an_eval(s->self, AN_WROT, 0, true, v);
+            if (NOW(world_p ? AN_WPOS : AN_LPOS, false)) memcpy(lp, v, 12);
+            if (NOW(world_r ? AN_WROT : AN_LROT, true)) memcpy(lr, v, 16);
+            if (NOW(AN_SCALE, false)) memcpy(ls, v, 12);
+#undef NOW
+            if (world_p) memcpy(pos, lp, 12);
+            else {
+                for (int k = 0; k < 3; k++) lp[k] *= sc[k];
+                an_rotate(rot, lp, lp);
+                for (int k = 0; k < 3; k++) pos[k] += lp[k];
+            }
+            if (world_r) memcpy(rot, lr, 16); else nx_quat_mul(rot, lr, rot);
+            for (int k = 0; k < 3; k++) sc[k] *= ls[k];
+            continue;
+        }
         if (s->self) {
             if (an_eval(s->self, AN_POS, 0, false, v)) memcpy(lp, v, 12);
             if (an_eval(s->self, AN_ROT, 0, true, v)) memcpy(lr, v, 16);
@@ -3654,7 +3962,8 @@ static void tk_track_xf(uint16_t track, float *pos, float *rot, float *sc) {
 }
 // The parent transform of an object, when one of its tracks has a parent.
 static bool tk_parent_xf(const struct nx_entry *e, float *pos, float *rot, float *sc) {
-    for (int i = 0; i < NX_TRACKS && e->track[i]; i++) {
+    for (int i = 0; g_tk.st && i < NX_TRACKS && e->track[i]; i++) {
+        if (e->track[i] > g_tk.stcap) continue;
         uint16_t p = g_tk.st[e->track[i] - 1].parent;
         if (p) { tk_track_xf(p, pos, rot, sc); return true; }
     }
@@ -3684,23 +3993,33 @@ static bool an_path1(const struct tk_state *s, int prop, float t, bool quat, flo
 static void an_comb(int prop, bool quat, float *acc, const float *v) {
     if (prop == AN_COLOR) for (int k = 0; k < 4; k++) acc[k] *= v[k];
     else if (quat) nx_quat_mul(acc, v, acc);
-    else if (prop == AN_POS || prop == AN_DEFPOS) for (int k = 0; k < 3; k++) acc[k] += v[k];
+    else if (prop == AN_POS || prop == AN_DEFPOS || prop == AN_WPOS || prop == AN_LPOS) for (int k = 0; k < 3; k++) acc[k] += v[k];
     else for (int k = 0; k < 3; k++) acc[k] *= v[k];
 }
 static bool an_get(const struct nx_entry *e, int prop, float t, bool quat, float *out) {
     bool has = an_eval(e->anim, prop, t, quat, out);
     float v[4];
     int size = quat || prop == AN_COLOR ? 16 : 12;
+    const int tracks = g_tk.st ? NX_TRACKS : 0;
     if (!has)  // no value of its own: the paths of all its tracks together
-        for (int i = 0; i < NX_TRACKS && e->track[i]; i++) {
+        for (int i = 0; i < tracks && e->track[i]; i++) {
+            if (e->track[i] > g_tk.stcap) continue;
             if (!an_path1(&g_tk.st[e->track[i] - 1], prop, t, quat, v)) continue;
             if (!has) { memcpy(out, v, size); has = true; } else an_comb(prop, quat, out, v);
         }
-    for (int i = 0; i < NX_TRACKS && e->track[i]; i++) {
+    for (int i = 0; i < tracks && e->track[i]; i++) {
+        if (e->track[i] > g_tk.stcap) continue;
         if (!tk_act(&g_tk.st[e->track[i] - 1], prop, quat, v)) continue;
         if (!has || prop == AN_DEFPOS) { memcpy(out, v, size); has = true; } else an_comb(prop, quat, out, v);
     }
     return has;
+}
+// `time` of a track: where on their paths its objects are, instead of what the song's time says. Only AnimateTrack gives it.
+static bool an_time(const struct nx_entry *e, float *t) {
+    float v[4];
+    for (int i = 0; g_tk.st && i < NX_TRACKS && e->track[i]; i++)
+        if (e->track[i] <= g_tk.stcap && tk_act(&g_tk.st[e->track[i] - 1], AN_TIME, false, v)) { *t = v[0]; return true; }
+    return false;
 }
 static void an_rotate(const float *q, const float *v, float *o) {  // o = q * v
     float x = q[0], y = q[1], z = q[2], w = q[3];
@@ -3714,15 +4033,17 @@ static void an_rotate(const float *q, const float *v, float *o) {  // o = q * v
 //   transform.localScale is 1 without animation; NoteMovement's own copies of the position (0x80...) may stay as the
 //   game computed them.
 // The cutout effects of a note object (the notes are reused, so the answer is kept per object until the next level).
-enum { DS_NOTES = 128 };
-struct ds_note { void *ctl; void *body[3]; void *arrow; void *vis; void *dac; uint8_t nbody; };
+// MEASURED: a map with a long spawn-ahead time has 346 notes at once, and each note has a reflection. With room for 128 the
+// others did not dissolve: blocks that fade while they grow to 17 times their size stood in front of the player.
+enum { DS_NOTES = 4096 };
+struct ds_note { void *ctl; void *body[3]; void *arrow; void *vis; void *dac; const MethodInfo *arrow_alpha; void *mirror; an_v3 mirrored; uint8_t nbody; };
 typedef void (*ChVis_t)(void *self, void *nc, void *mi);
 static ChVis_t o_ChNoteVis;
 static struct ds_note g_ds[DS_NOTES];
 static unsigned g_ds_logged;
 static const struct ds_note *ds_find(void *ctl) {
     if (g_ds_reset) { g_ds_reset = false; memset(g_ds, 0, sizeof(g_ds)); g_ds_logged = 0; }
-    unsigned h = (unsigned)(((uintptr_t)ctl >> 4) * 2654435761u) % DS_NOTES;
+    unsigned h = (((uint32_t)((uintptr_t)ctl >> 4) * 2654435761u) >> 20) % DS_NOTES;  // the top bits, see nx_note_look
     for (int probe = 0; probe < DS_NOTES; probe++, h = (h + 1) % DS_NOTES) {
         if (g_ds[h].ctl == ctl) return &g_ds[h];
         if (g_ds[h].ctl) continue;
@@ -3735,9 +4056,12 @@ static const struct ds_note *ds_find(void *ctl) {
         if (!t_fx || !m_gcic) return n;
         bool yes = true; void *a2[2] = { t_fx, &yes };
         if (t_vis) { void *av[2] = { t_vis, &yes }; n->vis = invoke("GetComponentInChildren", m_gcic, ctl, av); }
-        static void *t_dac;
-        if (!t_dac) { Il2CppClass *k = find_class_any("DisappearingArrowController"); if (k) t_dac = p_type_get_object(p_class_get_type(k)); }
-        if (t_dac) { void *ad[2] = { t_dac, &yes }; n->dac = invoke("GetComponentInChildren", m_gcic, ctl, ad); }
+        static void *t_dac[2];  // of a note, of its reflection
+        for (int i = 0; i < 2 && !n->dac; i++) {
+            if (!t_dac[i]) { Il2CppClass *k = find_class_any(i ? "MirroredDisappearingArrowController" : "DisappearingArrowController"); if (k) t_dac[i] = p_type_get_object(p_class_get_type(k)); }
+            if (t_dac[i]) { void *ad[2] = { t_dac[i], &yes }; n->dac = invoke("GetComponentInChildren", m_gcic, ctl, ad); }
+        }
+        if (n->dac) n->arrow_alpha = p_class_get_method_from_name(p_object_get_class(n->dac), "SetArrowTransparency", 1);
         void *fx = invoke("GetComponentInChildren", m_gcic, ctl, a2);
         void *arr = fx ? *(void **)((char *)fx + DS_CUTOUTS) : NULL;  // CutoutAnimateEffect._cuttoutEffects
         int cnt = arr ? (int)*(uintptr_t *)((char *)arr + 0x18) : 0;
@@ -3753,6 +4077,20 @@ static const struct ds_note *ds_find(void *ctl) {
         return n;
     }
     return NULL;
+}
+// Dissolve as in the mod: the game's cutout effect of the note body (1 - dissolve) and of the arrow (1 - dissolveArrow).
+// The arrow with its glow and the dot: the game's own DisappearingArrowController.SetArrowTransparency, the function the
+// mod calls (it fades the glow objects and sets the arrow's cutout). A note without that component (chain link) gets only
+// the arrow's cutout.
+// VERIFIED (disassembly of 0x13DCCD0): the function reads its MethodInfo, so the real one is passed; it does nothing when
+//   the value is the one it set last.
+static void ds_fade(const struct ds_note *n, const float *body, const float *arrow) {
+    void (*set)(void *, float, const MethodInfo *) = AT(T[T_X_CUTOUT].rva);  // CutoutEffect.SetCutout(float)
+    if (body) for (int k = 0; k < n->nbody; k++) if (fabsf(ME_F(n->body[k], DS_CUTOUT) - (1 - *body)) > 0.002f) set(n->body[k], 1 - *body, NULL);
+    if (!arrow) return;
+    void *alpha = n->arrow_alpha ? *(void *const *)n->arrow_alpha : NULL;  // MethodInfo.methodPointer is the first field
+    if (alpha) ((void (*)(void *, float, const MethodInfo *))alpha)(n->dac, *arrow, n->arrow_alpha);
+    else if (n->arrow && fabsf(ME_F(n->arrow, DS_CUTOUT) - (1 - *arrow)) > 0.002f) set(n->arrow, 1 - *arrow, NULL);
 }
 // Half jump and jump duration of a note. The jump's own copies (0xF0, 0xF4) are written when the jump starts: before
 // that they are those of the note that used this pooled object last (MEASURED: wrong scale before the jump after a
@@ -3811,13 +4149,14 @@ static void q_look(const float *fwd, const float *up, float *o) {  // Quaternion
 enum { NL_SLOTS = 256 };
 static struct { void *ctl; float q[4]; float num; float at; } g_nl[NL_SLOTS];  // what this code gave the turned part last frame
 static unsigned g_nl_logged;
+static float g_nl_time;  // where the note is on its path by a track's `time`; below 0: by the song
 static bool g_nl_done;  // nx_note_look ran for the note of this call
 static void nx_note_look(void *self, char *jump, void *tr, const float *base, const float *parent, bool no_look) {
     g_nl_done = true;
     void *rotated = *(void **)(jump + NJ_ROTATED), *pt = *(void **)(jump + NJ_PLAYER);
     float span, half = nj_half(jump, &span);
     if (!rotated || !pt || span <= 0 || !g_tr.ready) return;
-    float num = (g_song_time - (ME_F(jump, NJ_NOTE_TIME) - half)) / span;
+    float num = g_nl_time >= 0 ? g_nl_time : (g_song_time - (ME_F(jump, NJ_NOTE_TIME) - half)) / span;
     // as in the game: the turning happens only in the first half of the jump; after that the rotation stays
     if (num < 0 || num >= 0.5f) return;
     if (no_look) { const float *e = (const float *)(jump + NJ_ROT_END); g_tr.set_rot(rotated, (an_q){ e[0], e[1], e[2], e[3] }, g_tr.m_set_rot); return; }
@@ -3878,16 +4217,46 @@ static void nx_note_look(void *self, char *jump, void *tr, const float *base, co
     set_wrot(rotated, (an_q){ res[0], res[1], res[2], res[3] }, m_set_wrot);
     if (g_nl_logged < 4 && num > 0.3f) { g_nl_logged++; slog("Noodle note look: note at %.2f s, jump %.2f, turned part set to %.3f %.3f %.3f %.3f in world space", ME_F(jump, NJ_NOTE_TIME), num, res[0], res[1], res[2], res[3]); }
 }
+static an_v3 an_size(const struct nx_entry *e) { return e && (e->flags & NX_F_SIZE) ? (an_v3){ e->size[0], e->size[1], e->size[2] } : (an_v3){ 1, 1, 1 }; }
+static void nx_cuttable(void *ctl, bool value) {  // `interactable` of a note or bomb. Asked for in every frame, so it only writes changes.
+    if (is_class(ctl, "BombNoteController", &g_k_bnc)) { nx_set_can_be_cut(*(void **)((char *)ctl + NX_BNC_CUT), value); return; }
+    if (!is_class(ctl, "GameNoteController", &g_k_gnc)) return;
+    const int lists[2] = { NX_GNC_BIG_CUT, NX_GNC_SMALL_CUT };
+    for (int l = 0; l < 2; l++) {
+        void *arr = *(void **)((char *)ctl + lists[l]);
+        for (int i = 0; arr && i < ME_I(arr, NX_ARR_LEN); i++) {
+            void *box = ((void **)((char *)arr + NX_ARR_DATA))[i];
+            if (box && *(bool *)((char *)box + BOX_CAN_BE_CUT) != value) nx_set_can_be_cut(box, value);
+        }
+    }
+}
 typedef void (*AnNoteUpdate_t)(void *self, void *mi);
 static AnNoteUpdate_t o_AnNoteUpdate;
 static void an_note_update(void *self);
+static void mr_note_frame(void *self);
 // The mod replaces the game's turning of a note towards the player for every note of a Noodle map (the transpiler of
 // NoteJumpNoodlifier), also for a note without custom data.
 static void hk_AnNoteUpdate(void *self, void *mi) {
-    o_AnNoteUpdate(self, mi);
+    g_nl_time = -1;
+    if (g_nx_noodle && self && g_nx_count && g_tk.nev) {
+        // The mod gives NoteJump another time (NoteJumpTimeAdjust: time * jump duration). The game takes the song's time from the start of the jump,
+        // so for this one call the note's time is moved until that is the same. A jump that starts during the call writes its own time.
+        const struct nx_entry *e = nx_of_controller(self);
+        void *nm = *(void **)((char *)self + NC_MOVEMENT);
+        char *jump = nm ? *(char **)((char *)nm + NM_JUMP) : NULL;
+        float t;
+        if (e && e->track[0] && jump && (tk_advance(), an_time(e, &t))) {
+            float span, half = nj_half(jump, &span), was = ME_F(jump, NJ_NOTE_TIME), moved = g_song_time - t * span + half;
+            ME_F(jump, NJ_NOTE_TIME) = moved;
+            o_AnNoteUpdate(self, mi);
+            if (ME_F(jump, NJ_NOTE_TIME) == moved) ME_F(jump, NJ_NOTE_TIME) = was;
+            g_nl_time = t < 0 ? 0 : t > 1 ? 1 : t;
+        } else o_AnNoteUpdate(self, mi);
+    } else o_AnNoteUpdate(self, mi);
     if (!g_nx_noodle || !self) return;
     g_nl_done = false;
     an_note_update(self);
+    mr_note_frame(self);
     if (g_nl_done) return;
     void *nm = *(void **)((char *)self + NC_MOVEMENT);
     char *jump = nm ? *(char **)((char *)nm + NM_JUMP) : NULL;
@@ -3923,7 +4292,7 @@ static void an_note_update(void *self) {
                 if (at >= 0) return;
             } else if (at >= 0) {
                 void *tr0 = g_tr.get_tr(self, g_tr.m_get_tr);
-                if (tr0) g_tr.set_scale(tr0, (an_v3){ 1, 1, 1 }, g_tr.m_set_scale);
+                if (tr0) g_tr.set_scale(tr0, an_size(nx_of_controller(self)), g_tr.m_set_scale);
                 g_an_nhid[at] = AN_NHID_FREED;
             }
         }
@@ -3946,6 +4315,7 @@ static void an_note_update(void *self) {
     }
     tk_advance();
     float span, half = nj_half(jump, &span), t = span > 0 ? (g_song_time - (ME_F(jump, NJ_NOTE_TIME) - half)) / span : 0;
+    if (g_nl_time >= 0) t = g_nl_time;
     if (t < 0) t = 0; else if (t > 1) t = 1;
     void *tr = g_tr.get_tr(self, g_tr.m_get_tr);
     if (!tr) return;
@@ -3966,7 +4336,7 @@ static void an_note_update(void *self) {
             float rise = ME_F(jump, NJ_GRAVITY_BASE);
             float d[3] = { ME_F(jump, NJ_END_OFFSET) + v[0] * 0.6f, ME_F(jump, NJ_START_OFFSET + 4) + rise + v[1] * 0.6f, v[2] * 0.6f };
             const char *pv = *(char *const *)(jump + NJ_PROVIDER);
-            if (pv && g_song_time < ME_F(jump, NJ_NOTE_TIME) - half) {
+            if (pv && g_nl_time < 0 && g_song_time < ME_F(jump, NJ_NOTE_TIME) - half) {
                 // before the jump (NoteFloorMovementNoodlifier): the game's position, moved by the distance between
                 // the definite position at time 0 and the end of this movement (provider's move end position 0x5C
                 // plus the jump's start offset)
@@ -4017,35 +4387,23 @@ static void an_note_update(void *self) {
     } else { float base[4]; memcpy(base, jump + NJ_WORLD, 16); nx_note_look(self, jump, tr, base, NULL, e->flags & NX_F_LOOK); }
     bool has_scale = an_get(e, AN_SCALE, t, false, s);
     if (par) { has_scale = true; for (int k = 0; k < 3; k++) s[k] *= ps[k]; }
-    // Dissolve as in the mod: the game's cutout effect of the note body (1 - dissolve) and of the arrow
-    // (1 - dissolveArrow). When a note has no cutout effect, a note that cannot be cut is hidden at dissolve 0.
-    // The arrow with its glow and the dot: the game's own DisappearingArrowController.SetArrowTransparency, the
-    // function the mod calls (it fades the glow objects and sets the arrow's cutout). A note without that component
-    // (chain link) gets only the arrow's cutout.
-    // VERIFIED (disassembly of 0x13DCCD0): the function reads its MethodInfo, so the real one is passed; it does
-    //   nothing when the value is the one it set last.
+    if (e->flags & NX_F_SIZE) { has_scale = true; for (int k = 0; k < 3; k++) s[k] *= e->size[k]; }
+    float cut[3];
+    if (g_an_cuts && an_get(e, AN_CUT, t, false, cut)) nx_cuttable(self, cut[0] >= 1);
+    // Dissolve (ds_fade). When a note has no cutout effect, a note that cannot be cut is hidden at dissolve 0.
     float d[3], da[3];
     bool has_d = an_get(e, AN_DISSOLVE, t, false, d), has_da = an_get(e, AN_DISSOLVE_ARROW, t, false, da);
     if (has_d || has_da) {
         const struct ds_note *n = ds_find(self);
-        void (*set)(void *, float, const MethodInfo *) = AT(T[T_X_CUTOUT].rva);  // CutoutEffect.SetCutout(float)
-        if (n && has_d && n->nbody) {
-            float want = 1 - (d[0] < 0 ? 0 : d[0] > 1 ? 1 : d[0]);
-            for (int k = 0; k < n->nbody; k++) if (fabsf(ME_F(n->body[k], DS_CUTOUT) - want) > 0.002f) set(n->body[k], want, NULL);
-            if (g_ds_logged < 6 && want > 0.05f && want < 0.95f) { g_ds_logged++; slog("Noodle dissolve: note at %.2f s, path %.2f, body cutout %.2f on %d effects", ME_F(data, BDI_TIME), t, want, n->nbody); }
-        } else if (has_d && (e->flags & (NX_F_FAKE | NX_F_UNINT)) && d[0] <= 0) { has_scale = true; s[0] = s[1] = s[2] = 0; }
-        static const MethodInfo *m_sat;
-        if (n && has_da && n->dac && !m_sat) m_sat = p_class_get_method_from_name(p_object_get_class(n->dac), "SetArrowTransparency", 1);
-        void *sat = m_sat ? *(void *const *)m_sat : NULL;  // MethodInfo.methodPointer is the first field
-        if (n && has_da && n->dac && sat) {
-            float a = da[0] < 0 ? 0 : da[0] > 1 ? 1 : da[0];
-            ((void (*)(void *, float, const MethodInfo *))sat)(n->dac, a, m_sat);
-            static unsigned lines;
-            if (lines < 3 && a < 0.5f) { lines++; slog("Noodle dissolveArrow: note at %.2f s, arrow and glow at %.2f through the game's own function", ME_F(data, BDI_TIME), a); }
-        } else if (n && has_da && n->arrow) {
-            float want = 1 - (da[0] < 0 ? 0 : da[0] > 1 ? 1 : da[0]);
-            if (fabsf(ME_F(n->arrow, DS_CUTOUT) - want) > 0.002f) set(n->arrow, want, NULL);
-        }
+        if (has_d) d[0] = d[0] < 0 ? 0 : d[0] > 1 ? 1 : d[0];
+        if (has_da) da[0] = da[0] < 0 ? 0 : da[0] > 1 ? 1 : da[0];
+        if (n) ds_fade(n, has_d ? d : NULL, has_da ? da : NULL);
+        const struct ds_note *mirror = n && n->mirror ? ds_find(n->mirror) : NULL;
+        if (mirror) ds_fade(mirror, has_d ? d : NULL, has_da ? da : NULL);
+        if (has_d && !(n && n->nbody) && (e->flags & (NX_F_FAKE | NX_F_UNINT)) && d[0] <= 0) { has_scale = true; s[0] = s[1] = s[2] = 0; }
+        if (n && n->nbody && has_d && g_ds_logged < 6 && d[0] > 0.05f && d[0] < 0.95f) { g_ds_logged++; slog("Noodle dissolve: note at %.2f s, path %.2f, body cutout %.2f on %d effects", ME_F(data, BDI_TIME), t, 1 - d[0], n->nbody); }
+        static unsigned lines;
+        if (n && has_da && lines < 3 && da[0] < 0.5f) { lines++; slog("Noodle dissolveArrow: note at %.2f s, arrow and glow at %.2f through the game's own function", ME_F(data, BDI_TIME), da[0]); }
     }
     if (has_scale) g_tr.set_scale(tr, (an_v3){ s[0], s[1], s[2] }, g_tr.m_set_scale);
     // Animated colour (Chroma): the game's own colouring of the note runs again with the colour in the scheme, as at
@@ -4069,21 +4427,90 @@ static void an_note_update(void *self) {
     }
 }
 static unsigned g_en_frame;
+static void *g_holder[EN_HOLDERS];  // The object that carries the scenery on tracks with this parent. Kept by a handle; the level takes it away at its end.
+static uint16_t g_holder_track[EN_HOLDERS];
+static uint32_t g_holder_handle[EN_HOLDERS];
+static struct holder_at { float p[3], q[4], sc[3]; } g_holder_at[EN_HOLDERS];  // Where it is now: most of them rest most of the time.
+static int g_nholder;
+static void *new_transform(const char *name) {
+    static Il2CppClass *k; static const MethodInfo *make;
+    if (!k) { k = find_class_any("UnityEngine.GameObject"); make = k ? p_class_get_method_from_name(k, ".ctor", 1) : NULL; }
+    void *go = make ? p_object_new(k) : NULL, *a[1] = { p_string_new(name) };
+    if (go) invoke("new GameObject", make, go, a);
+    return go ? call0(go, "get_transform") : NULL;
+}
+static void set_parent(void *t, void *parent, bool stays) {
+    static const MethodInfo *m;
+    if (!m) m = p_class_get_method_from_name(p_object_get_class(t), "SetParent", 2);
+    void *a[2] = { parent, &stays };
+    if (m) invoke("Transform.SetParent", m, t, a);
+}
+static void holders_reset(void) {
+    for (int i = 0; i < g_nholder; i++) if (g_holder_handle[i]) p_gchandle_free(g_holder_handle[i]);
+    g_nholder = 0;
+}
+static void holder_put(int i, const struct holder_at *to) {
+    struct holder_at *at = &g_holder_at[i];
+    if (memcmp(at->p, to->p, sizeof(at->p))) g_tr.set_pos(g_holder[i], (an_v3){ to->p[0], to->p[1], to->p[2] }, g_tr.m_set_pos);
+    if (memcmp(at->q, to->q, sizeof(at->q))) g_tr.set_rot(g_holder[i], (an_q){ to->q[0], to->q[1], to->q[2], to->q[3] }, g_tr.m_set_rot);
+    if (memcmp(at->sc, to->sc, sizeof(at->sc))) g_tr.set_scale(g_holder[i], (an_v3){ to->sc[0], to->sc[1], to->sc[2] }, g_tr.m_set_scale);
+    *at = *to;
+}
+static const struct holder_at HOLDER_NEW = { .q = { 0, 0, 0, 1 }, .sc = { 1, 1, 1 } };  // As the game makes an object.
+static void holder_place(int i) {
+    struct holder_at to;
+    tk_track_xf(g_holder_track[i], to.p, to.q, to.sc);
+    holder_put(i, &to);
+}
+static void en_parent(int i) {  // AssignTrackParent for scenery: as in the mod, it hangs under an object that moves with the parent track.
+    const struct tk_state *s = NULL;
+    for (int k = 0; k < NX_TRACKS && g_en_tracked[i].track[k]; k++) if (g_tk.st[g_en_tracked[i].track[k] - 1].parent) s = &g_tk.st[g_en_tracked[i].track[k] - 1];
+    if (!s || g_en_tracked[i].parent == s->parent) return;
+    g_en_tracked[i].parent = s->parent;
+    int h = 0;
+    while (h < g_nholder && g_holder_track[h] != s->parent) h++;
+    if (h == EN_HOLDERS) return;
+    if (h == g_nholder) {
+        if (!(g_holder[h] = new_transform("ParentObject"))) return;
+        g_holder_handle[h] = p_gchandle_new(g_holder[h], false);
+        g_holder_track[h] = s->parent, g_holder_at[h] = HOLDER_NEW, g_nholder++;
+    }
+    // The mod makes the object where the world begins, hangs the scenery under it and moves it only then. With `worldPositionStays` that
+    // matters: a score display that hangs under an object that has moved already stays behind. en_track_frame() places it afterwards.
+    holder_put(h, &HOLDER_NEW);
+    set_parent(g_en_tracked[i].t, g_holder[h], s->stays);
+    static unsigned lines;
+    if (lines++ < 6) { char nm[64]; obj_name(g_en_tracked[i].t, nm, sizeof(nm)); slog("scenery \"%s\" now moves with track %u%s", nm, s->parent, s->stays ? ", from where it is" : ""); }
+}
+static bool en_act(int i, int prop, bool quat, float *v) {  // What AnimateTrack gives the tracks of an object, together.
+    bool has = false;
+    for (int k = 0; k < NX_TRACKS && g_en_tracked[i].track[k]; k++) {
+        float one[4];
+        if (!tk_act(&g_tk.st[g_en_tracked[i].track[k] - 1], prop, quat, one)) continue;
+        if (has) an_comb(prop, quat, v, one); else memcpy(v, one, 16), has = true;
+    }
+    return has;
+}
 static void en_track_frame(void) {
-    if (!g_en_ntracked || !g_tk.nev || !fx_mine()) return;
+    if (!g_en_ntracked || !g_tk.nev || !g_tk.st || !fx_mine()) return;
     tk_advance();
+    if (g_tk.nparent && g_nx_noodle) {
+        for (int i = 0; i < g_en_ntracked; i++) if (g_en_tracked[i].t && g_en_tracked[i].track[0] && an_transform_api(g_en_tracked[i].t)) en_parent(i);
+        for (int h = 0; h < g_nholder; h++) holder_place(h);
+    }
     for (int i = 0; i < g_en_ntracked; i++) {
-        void *t = g_en_tracked[i].t; uint16_t id = g_en_tracked[i].track; float v[4];
-        if (!t || !id || id > TK_MAX || !an_transform_api(t)) continue;
-        const struct tk_state *s = &g_tk.st[id - 1];
+        void *t = g_en_tracked[i].t; uint16_t id = g_en_tracked[i].track[0]; float v[4] = { 0, 0, 0, 0 };
+        if (!t || !id || !an_transform_api(t)) continue;
         float unit = g_en.v2 ? 0.6f : 1.0f;
-        if (tk_act(s, AN_POS, false, v)) g_tr.set_pos(t, (an_v3){ v[0] * unit, v[1] * unit, v[2] * unit }, g_tr.m_set_pos);
-        if (tk_act(s, AN_LROT, true, v) || tk_act(s, AN_ROT, true, v)) g_tr.set_rot(t, (an_q){ v[0], v[1], v[2], v[3] }, g_tr.m_set_rot);
-        if (tk_act(s, AN_SCALE, false, v)) g_tr.set_scale(t, (an_v3){ v[0], v[1], v[2] }, g_tr.m_set_scale);
+        if (en_act(i, AN_LPOS, false, v)) g_tr.set_pos(t, (an_v3){ v[0] * unit, v[1] * unit, v[2] * unit }, g_tr.m_set_pos);
+        else if (en_act(i, g_en.v2 ? AN_POS : AN_WPOS, false, v)) g_tr.set_wpos(t, (an_v3){ v[0] * unit, v[1] * unit, v[2] * unit }, g_tr.m_set_wpos);
+        if (en_act(i, AN_LROT, true, v)) g_tr.set_rot(t, (an_q){ v[0], v[1], v[2], v[3] }, g_tr.m_set_rot);
+        else if (en_act(i, g_en.v2 ? AN_ROT : AN_WROT, true, v)) g_tr.set_wrot(t, (an_q){ v[0], v[1], v[2], v[3] }, g_tr.m_set_wrot);
+        if (en_act(i, AN_SCALE, false, v)) g_tr.set_scale(t, (an_v3){ v[0], v[1], v[2] }, g_tr.m_set_scale);
         // AnimateComponent
         unsigned fm = 0, tm = 0; float fv[4], tv[2];
-        for (int k = 0; k < 4; k++) if (tk_act(s, AN_FOG_ATT + k, false, v)) { fv[k] = v[0]; fm |= 1u << k; }
-        for (int k = 0; k < 2; k++) if (tk_act(s, AN_TUBE_ALPHA + k, false, v)) { tv[k] = v[0]; tm |= 1u << k; }
+        for (int k = 0; k < 4; k++) if (en_act(i, AN_FOG_ATT + k, false, v)) { fv[k] = v[0]; fm |= 1u << k; }
+        for (int k = 0; k < 2; k++) if (en_act(i, AN_TUBE_ALPHA + k, false, v)) { tv[k] = v[0]; tm |= 1u << k; }
         if (!fm && !tm) continue;
         {   // an animation that has ended gives the same values every frame: write only what changed
             unsigned now = fm | (tm << 4); bool same = g_en_tlast[i].mask == now;
@@ -4116,7 +4543,7 @@ static void en_track_frame(void) {
         for (int i = 0; i < g_en_ntracked && i < 3; i++, lines++) {
             Il2CppObject *p = call0(g_en_tracked[i].t, "get_position"), *sc = call0(g_en_tracked[i].t, "get_localScale");
             char nm[64]; obj_name(g_en_tracked[i].t, nm, sizeof(nm));
-            if (p && sc) slog("env track: %s (track %u) at %.2f %.2f %.2f, scale %.2f %.2f %.2f, song time %.1f", nm, g_en_tracked[i].track,
+            if (p && sc) slog("env track: %s (track %u) at %.2f %.2f %.2f, scale %.2f %.2f %.2f, song time %.1f", nm, g_en_tracked[i].track[0],
                               ((float *)((char *)p + 0x10))[0], ((float *)((char *)p + 0x10))[1], ((float *)((char *)p + 0x10))[2],
                               ((float *)((char *)sc + 0x10))[0], ((float *)((char *)sc + 0x10))[1], ((float *)((char *)sc + 0x10))[2], (double)g_song_time);
         }
@@ -4127,17 +4554,23 @@ static void en_track_frame(void) {
 //   origin), and its local rotation is identity without the mod.
 static void tk_frame(void) {
     if (g_en_pending) { g_en_pending = false; en_apply(); }
+    if (g_pv_used) base_frame();
     ch_grad_frame();
-    ch_one_frame();
+    lt_frame();
     en_track_frame();
-    if (!g_tk.nev || !g_tk.nplayer || !g_tr.ready || !g_mv.real || !fx_mine()) return;
+    fog_track_frame();
+    mat_track_frame();
+    if (!g_tk.nev || !g_tk.st || !g_tk.nplayer || !g_tr.ready || !g_mv.real || !fx_mine()) return;
     tk_advance();
-    if (!g_tk.player) return;
+    if (!g_tk.player && !g_tk.part[TK_HEAD] && !g_tk.part[TK_LEFT] && !g_tk.part[TK_RIGHT]) return;
     void *pt = *(void **)((char *)g_mv.real + MV_PLAYER), *origin = pt ? *(void **)((char *)pt + NX_PT_ORIGIN) : NULL;
     if (!origin) return;
     if (origin != g_tk.origin) {
         an_v3 b = g_tr.get_pos(origin, g_tr.m_get_pos);
         g_tk.origin = origin; g_tk.obase[0] = b.x; g_tk.obase[1] = b.y; g_tk.obase[2] = b.z;
+        void *turn = call0(origin, "get_localRotation");
+        const float none[4] = { 0, 0, 0, 1 };
+        memcpy(g_tk.orot, turn ? (const float *)((char *)turn + 0x10) : none, 16);
         slog("Noodle player track: origin %p, rest position %.2f %.2f %.2f", origin, b.x, b.y, b.z);
         for (int which = 0; which < 2; which++) {  // the chain of parents of the origin and of the head
             void *t = which ? *(void **)((char *)pt + NX_PT_HEAD) : origin;
@@ -4151,22 +4584,24 @@ static void tk_frame(void) {
             slog("Noodle player track: %s chain: %s", which ? "head" : "origin", line);
         }
     }
+    if (!g_tk.player) { tk_parts_frame(); return; }
     g_player_origin = origin; g_player_origin_tick++; memcpy(g_player_origin_base, g_tk.obase, 12);
     float p[3], r[4], s[3];
     tk_track_xf(g_tk.player, p, r, s);
     static unsigned dbg;
     if (dbg++ % 180 == 0 && dbg < 2000) {
         an_v3 now = g_tr.get_pos(origin, g_tr.m_get_pos);
-        void *cam = *(void **)((char *)pt + NX_PT_HEAD);
-        float wp[3] = { 0, 0, 0 };
-        if (cam) { void *bx = call0(cam, "get_position"); (void)bx; }
         slog("Noodle player track: t %.1f s, origin local position read back %.2f %.2f %.2f, track gives %.2f %.2f %.2f, head world %.2f %.2f %.2f",
              g_song_time, now.x, now.y, now.z, p[0], p[1], p[2], ME_F(pt, NX_PT_HEAD_WORLD_POS), ME_F(pt, NX_PT_HEAD_WORLD_POS + 4), ME_F(pt, NX_PT_HEAD_WORLD_POS + 8));
-        (void)wp;
     }
-    g_tr.set_pos(origin, (an_v3){ g_tk.obase[0] + p[0], g_tk.obase[1] + p[1], g_tk.obase[2] + p[2] }, g_tr.m_set_pos);
-    g_tr.set_rot(origin, (an_q){ r[0], r[1], r[2], r[3] }, g_tr.m_set_rot);
+    // The mod puts an object around the player and moves that, so the room settings (the origin's own place) turn with it.
+    float at[3], turned[4];
+    an_rotate(r, g_tk.obase, at);
+    nx_quat_mul(r, g_tk.orot, turned);
+    g_tr.set_pos(origin, (an_v3){ at[0] + p[0], at[1] + p[1], at[2] + p[2] }, g_tr.m_set_pos);
+    g_tr.set_rot(origin, (an_q){ turned[0], turned[1], turned[2], turned[3] }, g_tr.m_set_rot);
     memcpy(g_tk.mp, p, 12); memcpy(g_tk.mr, r, 16); g_tk.moved = true;
+    tk_parts_frame();
 }
 // The game places notes relative to the head ("pseudo local" values of PlayerTransforms). With the player on a track
 // the mod replaces these values with ones relative to the track's object (PlayerTransformsNoodlePatch), so a note
@@ -4211,10 +4646,12 @@ static void hk_NxNoteInit(void *self, void *data, void *spawn, float end_rotatio
     o_NxNoteInit(self, data, spawn, end_rotation, scale, look, random, mi);
     if (e && self && (e->flags & (NX_F_ROT3 | NX_F_LROT))) nx_note_rotation(self, e);
     if (g_tk.nev && self) an_transform_api(self);
-    if (g_an_nobjs && self && g_tr.ready) {  // a pooled note may still carry the scale of an animated one
+    if (g_nx_sized && self) an_transform_api(self);
+    if ((g_an_nobjs || g_nx_sized) && self && g_tr.ready) {  // a pooled note may still carry the scale of an animated one
         void *tr = g_tr.get_tr(self, g_tr.m_get_tr);
-        if (tr) g_tr.set_scale(tr, (an_v3){ 1, 1, 1 }, g_tr.m_set_scale);
+        if (tr) g_tr.set_scale(tr, an_size(e), g_tr.m_set_scale);
     }
+    nx_linked(self, data, e);
     if (is_class(self, "BombNoteController", &g_k_bnc)) {
         if (e && (e->flags & NX_F_UNINT)) nx_set_can_be_cut(*(void **)((char *)self + NX_BNC_CUT), false);
         ch_bomb(self, e);
@@ -4353,9 +4790,10 @@ static void hk_ChObstInit(void *self, void *data, void *spawn, void *mi) {
     ch_obst_init(self, data, spawn, mi);
     const struct nx_entry *e = self && data && g_nx_count && g_nx_noodle ? nx_tab_get(data) : NULL;
     if (e && (e->flags & (NX_F_ROT3 | NX_F_LROT))) nx_wall_rotation(self, e);
-    if (g_an_nobjs && self && g_tr.ready) {  // a pooled wall may still carry the scale of an animated one
+    if (g_nx_sized && self) an_transform_api(self);
+    if ((g_an_nobjs || g_nx_sized) && self && g_tr.ready) {  // a pooled wall may still carry the scale of an animated one
         void *tr = g_tr.get_tr(self, g_tr.m_get_tr);
-        if (tr) g_tr.set_scale(tr, (an_v3){ 1, 1, 1 }, g_tr.m_set_scale);
+        if (tr) g_tr.set_scale(tr, an_size(e), g_tr.m_set_scale);
         unsigned h = (unsigned)(((uintptr_t)self >> 4) * 2654435761u) & (PF_HID - 1);
         if (g_hid[h] == self) g_hid[h] = NULL;
     }
@@ -4415,6 +4853,15 @@ static void hk_PfMgr1(void *self, void *mi) {
 // DIFFERENT from the game: a player who turns round does not see the walls that passed.
 #define PF_BEHIND_M 15.0f
 #define PF_BEHIND_S 0.5f
+// Keep subpixel details visible without turning neighbouring strokes into a solid
+// patch. Never enlarge an authored dimension by more than 25%, or revive a zero.
+static float art_scale(float base, float scale, float minimum) {
+    if (base <= 0.0001f || scale == 0 || base * fabsf(scale) >= minimum) return scale;
+    float target = minimum / base, limit = fabsf(scale) * 1.25f;
+    float magnitude = target < limit ? target : limit;
+    return scale < 0 ? -magnitude : magnitude;
+}
+
 // Path animation of a wall, applied after the game moved it (the mod: ObstacleUpdateNoodlifier and its GetPosForTime
 // patch). Time: (song time - (wall time - half jump)) / (jump duration + wall duration).
 // Positions are in lane units (0.6 m). A definite position replaces the game's position; it is relative to the
@@ -4427,6 +4874,7 @@ static void an_wall(void *self, void *data, void *pv, const struct nx_entry *e) 
     if (!an_transform_api(self)) return;
     float half = ME_F(pv, MV_HALF_DUR), jump = ME_F(pv, MV_JUMP_DUR), span = jump + ME_F(self, OC_DURATION);
     float t = span > 0 ? (g_song_time - (ME_F(data, BDI_TIME) - half)) / span : 0;
+    an_time(e, &t);
     if (t < 0) t = 0; else if (t > 1) t = 1;
     void *tr = g_tr.get_tr(self, g_tr.m_get_tr);
     if (!tr) return;
@@ -4479,19 +4927,27 @@ static void an_wall(void *self, void *data, void *pv, const struct nx_entry *e) 
     float s[3] = { 1, 1, 1 }, d[3];
     bool has_scale = an_get(e, AN_SCALE, t, false, s);
     if (par) { has_scale = true; for (int k = 0; k < 3; k++) s[k] *= ps[k]; }
+    if (e->flags & NX_F_SIZE) { has_scale = true; for (int k = 0; k < 3; k++) s[k] *= e->size[k]; }
+    float cut[3];
+    if (g_an_cuts && !(e->flags & NX_F_FAKE) && an_get(e, AN_CUT, t, false, cut)) {
+        // As in the mod (ObstacleUpdateNoodlifier): from 1 on the wall has an empty collision box. The box is that of Init: width, height and length.
+        float *half_size = (float *)((char *)self + OC_BOUNDS + 0xC);
+        half_size[0] = cut[0] >= 1 ? 0 : ME_F(self, OC_WIDTH) * 0.5f, half_size[1] = cut[0] >= 1 ? 0 : ME_F(self, OC_HEIGHT) * 0.5f, half_size[2] = cut[0] >= 1 ? 0 : ME_F(self, OC_LENGTH) * 0.5f;
+    }
     if (an_get(e, AN_DISSOLVE, t, false, d)) { has_scale = true; if (d[0] <= 0) s[0] = s[1] = s[2] = 0; }
     // PS4 ONLY, not in the mod: wall art uses walls a few millimetres thick that the PC shows through bloom. Here
-    // such a wall is thinner than a pixel and vanishes, so each side is kept at 1.5 mrad of the view at least.
+    // give thin details a limited boost rather than imposing a fixed apparent stroke width.
     // Switch off with `perf 32`.
     if (!(g_perf & 32) && (s[0] > 0 || s[1] > 0 || s[2] > 0)) {
         float dim[3] = { ME_F(self, OC_WIDTH) * s[0], ME_F(self, OC_HEIGHT) * s[1], ME_F(self, OC_LENGTH) * s[2] };
         if (dim[0] < 0.06f || dim[1] < 0.06f || dim[2] < 0.06f) {
             an_v3 at = g_tr.get_pos(tr, g_tr.m_get_pos);
-            float min = sqrtf(at.x * at.x + at.y * at.y + at.z * at.z) * 0.0015f;
+            float min = sqrtf(at.x * at.x + at.y * at.y + at.z * at.z) * 0.00075f;
             if (min > 0.06f) min = 0.06f;
             for (int k = 0; k < 3; k++) {
                 float base = ME_F(self, k == 0 ? OC_WIDTH : k == 1 ? OC_HEIGHT : OC_LENGTH);
-                if (dim[k] < min && base > 0.0001f) { s[k] = min / base; has_scale = true; }
+                float next = art_scale(base, s[k], min);
+                if (next != s[k]) { s[k] = next; has_scale = true; }
             }
         }
     }
@@ -4537,7 +4993,7 @@ static void hk_PfObstUpdate(void *self, void *mi) {
             }
             if (g_song_time < start + 0.25f) {  // back to full size; an animated wall gets its own scale below
                 void *tr = g_tr.get_tr(self, g_tr.m_get_tr);
-                if (tr) g_tr.set_scale(tr, (an_v3){ 1, 1, 1 }, g_tr.m_set_scale);
+                if (tr) g_tr.set_scale(tr, an_size(nx_tab_get(data)), g_tr.m_set_scale);
                 if (g_hid[h] == self) g_hid[h] = NULL;
             }
         }
@@ -4554,6 +5010,7 @@ static void hk_PfObstUpdate(void *self, void *mi) {
             float half = ME_F(pv, MV_HALF_DUR), span = ME_F(pv, MV_JUMP_DUR) + ME_F(self, OC_DURATION), d0[4];
             float t = span > 0 ? (g_song_time - (ME_F(data, BDI_TIME) - half)) / span : 0;
             unsigned h = (unsigned)(((uintptr_t)self >> 4) * 2654435761u) & (PF_HID - 1);
+            an_time(e, &t);
             if (t < 0) t = 0;  // a wall that waits for its flight has the animation's first values
             if (t < 1 && ((g_ft_n + h) & 7) && an_get(e, AN_DISSOLVE, t, false, d0) && d0[0] <= 0 && an_transform_api(self)) {
                 if (g_hid[h] != self) {
@@ -4564,7 +5021,20 @@ static void hk_PfObstUpdate(void *self, void *mi) {
             }
         }
     }
-    o_PfObstUpdate(self, mi);
+    {
+        // The mod gives the wall another time once its first movement is over (ObstacleTimeAdjust). The game counts from _startTimeOffset, so that is
+        // moved for this one call.
+        void *data = self ? *(void **)((char *)self + OC_DATA) : NULL, *pv = self ? *(void **)((char *)self + OC_PROVIDER) : NULL;
+        const struct nx_entry *e = g_nx_noodle && g_tk.nev && data && pv ? nx_tab_get(data) : NULL;
+        const float was = self ? ME_F(self, OC_START_OFFSET) : 0, first = pv ? ME_F(data, BDI_TIME) - ME_F(pv, MV_HALF_DUR) - was : 0;
+        float t;
+        if (e && e->track[0] && g_song_time - was > first && (tk_advance(), an_time(e, &t))) {
+            const float moved = g_song_time - (t * (ME_F(self, OC_T_FINISH) - first) + first);
+            ME_F(self, OC_START_OFFSET) = moved;
+            o_PfObstUpdate(self, mi);
+            if (ME_F(self, OC_START_OFFSET) == moved) ME_F(self, OC_START_OFFSET) = was;
+        } else o_PfObstUpdate(self, mi);
+    }
     if (g_an_nobjs && g_nx_noodle && self) {
         void *data = *(void **)((char *)self + OC_DATA), *pv = *(void **)((char *)self + OC_PROVIDER);
         const struct nx_entry *e = data && pv ? nx_tab_get(data) : NULL;
@@ -4593,7 +5063,7 @@ static void hk_PfObstUpdate(void *self, void *mi) {
 // Bombs are pooled, so a bomb that was coloured gets the default colour back when it is reused without a colour.
 // ASSUMED: the first renderer under the bomb is its body and its material has "_SimpleColor".
 static void ch_bomb(void *ctl, const struct nx_entry *e) {
-    enum { N = 64 };
+    enum { N = 512 };
     static void *coloured[N];
     static float def[4]; static bool have_def;
     static unsigned logged;
@@ -4720,13 +5190,14 @@ static void hk_SlInit(void *self, int length_type, void *sd, void *spawn, float 
     }
     o_SlInit(self, length_type, sd, spawn, scale, random, mi);
     if (e && self && (e->flags & NX_F_COLOR)) memcpy((char *)self + SLC_COLOR, e->col, 16);
-    if (self && g_an_nobjs && g_nx_noodle) {
+    if (g_nx_sized && self) an_transform_api(self);
+    if (self && (g_an_nobjs || g_nx_sized) && g_nx_noodle) {
         unsigned slot = SL_BASE;
         for (unsigned i = 0; i < SL_BASE && slot == SL_BASE; i++) if (g_sl_base[i].arc == self) slot = i;
         if (slot == SL_BASE) slot = g_sl_nbase++ % SL_BASE;
         g_sl_base[slot].arc = self; memcpy(g_sl_base[slot].col, (char *)self + SLC_COLOR, 16);
         void *mvmt = *(void **)((char *)self + SLC_MOVEMENT), *tr = mvmt ? *(void **)((char *)mvmt + SLM_TRANSFORM) : NULL;
-        if (tr && g_tr.ready) g_tr.set_scale(tr, (an_v3){ 1, 1, 1 }, g_tr.m_set_scale);  // a pooled arc may carry the scale of an animated one
+        if (tr && g_tr.ready) g_tr.set_scale(tr, an_size(e), g_tr.m_set_scale);  // a pooled arc may carry the scale of an animated one
     }
     if (e && g_sl_init_logged++ < 6) slog("Noodle arc: time %.2f s set up (flags 0x%x%s%s)", ME_F(sd, BDI_TIME), e->flags, e->flags & NX_F_COLOR ? ", own colour" : "",
                                           own ? ", own speed or offset" : "");
@@ -4744,11 +5215,13 @@ static void hk_SlUpdate(void *self, void *mi) {
     void *tr = mvmt ? *(void **)(mvmt + SLM_TRANSFORM) : NULL;
     if (!mvmt || !pv || !tr || !an_transform_api(self)) return;
     // the mod's time of an arc's animation: since the head's jump began, over 0.75 of a jump plus the arc's length
-    float span = 1.5f * ME_F(pv, MV_HALF_DUR) + ME_F(sd, SLD_TAIL_TIME) - ME_F(sd, BDI_TIME), t = span > 0 ? ME_F(mvmt, SLM_TIME) / span : 0, off[3], col[4];
+    float span = 1.5f * ME_F(pv, MV_HALF_DUR) + ME_F(sd, SLD_TAIL_TIME) - ME_F(sd, BDI_TIME), t = span > 0 ? ME_F(mvmt, SLM_TIME) / span : 0, off[3], col[4], pp[3], pr[4], ps[3];
+    an_time(e, &t);
     if (t < 0) t = 0; else if (t > 1) t = 1;
     float def[3];
     bool has_pos = an_get(e, AN_POS, t, false, off), has_col = an_get(e, AN_COLOR, t, false, col), has_def = an_get(e, AN_DEFPOS, t, false, def);
-    if (has_pos || has_def) {
+    const bool par = tk_parent_xf(e, pp, pr, ps);
+    if (has_pos || has_def || par) {
         // In the lane's own axes: the definite position replaces the distance along the lane (the arc no longer
         // flies by itself) and shifts the arc sideways and up; the offset position is added.
         const float *w = (const float *)(mvmt + SLM_WORLD);
@@ -4759,6 +5232,7 @@ static void hk_SlUpdate(void *self, void *mi) {
         if (has_def) { p[0] += def[0] * 0.6f; p[1] += def[1] * 0.6f; p[2] = def[2] * 0.6f; }
         if (has_pos) { p[0] += off[0] * 0.6f; p[1] += off[1] * 0.6f; p[2] += off[2] * 0.6f; }
         an_rotate(w, p, out);
+        if (par) { for (int k = 0; k < 3; k++) out[k] *= ps[k]; an_rotate(pr, out, out); for (int k = 0; k < 3; k++) out[k] += pp[k]; }
         g_tr.set_pos(tr, (an_v3){ out[0], out[1], out[2] }, g_tr.m_set_pos);
         if (has_def && g_sl_def_logged < 4 && t > 0.3f) {
             g_sl_def_logged++;
@@ -4777,11 +5251,16 @@ static void hk_SlUpdate(void *self, void *mi) {
         set(fx, 1 - (dis[0] < 0 ? 0 : dis[0] > 1 ? 1 : dis[0]), NULL);
     }
     if (has_col) memcpy((char *)self + SLC_COLOR, col, 16);
-    if (has_sc) g_tr.set_scale(tr, (an_v3){ sc[0], sc[1], sc[2] }, g_tr.m_set_scale);
-    if (has_rot || has_lrot) {
+    if (has_sc || par) {
+        const an_v3 own = an_size(e);
+        for (int k = 0; k < 3; k++) sc[k] = (has_sc ? sc[k] : 1) * (par ? ps[k] : 1);
+        g_tr.set_scale(tr, (an_v3){ sc[0] * own.x, sc[1] * own.y, sc[2] * own.z }, g_tr.m_set_scale);
+    }
+    if (has_rot || has_lrot || par) {
         float q[4]; memcpy(q, mvmt + SLM_WORLD, 16);
         if (has_rot) nx_quat_mul(q, qa, q);
         if (has_lrot) nx_quat_mul(q, ql, q);
+        if (par) nx_quat_mul(pr, q, q);
         g_tr.set_rot(tr, (an_q){ q[0], q[1], q[2], q[3] }, g_tr.m_set_rot);
     }
     if ((has_pos || has_def || has_col || has_sc || has_rot || has_lrot) && g_sl_anim_logged < 6 && t > 0.3f) {

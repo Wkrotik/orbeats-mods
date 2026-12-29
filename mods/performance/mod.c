@@ -51,7 +51,7 @@ static void hk_update(void *self, const void *method) {  // Once per frame while
 // ---------------------------------------------------------------- the settings
 
 // Offsets in the settings themselves, which start 16 bytes earlier than an object of the same kind would.
-static int f_scale, f_smoothing, f_effect, f_mirror, f_walls, f_distortion, f_smoke, f_quality;
+static int f_scale, f_smoothing, f_effect, f_mirror, f_walls, f_distortion, f_smoke, f_waves, f_burn, f_quality;
 enum { SIZE = 0x38 };
 
 static void (*o_apply)(void *self, char *settings, int scene, const void *method);
@@ -73,7 +73,8 @@ static void hk_apply(void *self, char *settings, int scene, const void *method) 
         ORB_FIELD(char, q, f_smoke) = 0;
         if (mode == FAST) {
             ORB_FIELD(int, q, f_smoothing) = ORB_FIELD(int, q, f_walls) = ORB_FIELD(int, q, f_effect) = 0;
-            ORB_FIELD(char, q, f_distortion) = 0;
+            ORB_FIELD(char, q, f_distortion) = ORB_FIELD(char, q, f_burn) = 0;
+            ORB_FIELD(int, q, f_waves) = 0;
         }
     } else if (mode >= 0 && mode < STOCK) {
         ORB_FIELD(float, q, f_scale) *= SCALE[mode];
@@ -84,6 +85,10 @@ static void hk_apply(void *self, char *settings, int scene, const void *method) 
         if (!orb_on(&smoke)) ORB_FIELD(char, q, f_smoke) = 0;
         if (!orb_on(&distortion)) ORB_FIELD(char, q, f_distortion) = 0;
     }
+    snprintf(line, sizeof(line), "scene %d, mode %d sent to game: resolution %.2f, reflections %d, anti-aliasing %d, walls %d, glow %d, smoke %d, distortion %d", scene, mode,
+             (double)ORB_FIELD(float, q, f_scale), ORB_FIELD(int, q, f_mirror), ORB_FIELD(int, q, f_smoothing), ORB_FIELD(int, q, f_walls), ORB_FIELD(int, q, f_effect),
+             ORB_FIELD(char, q, f_smoke), ORB_FIELD(char, q, f_distortion));
+    orb_log(line);
     o_apply(self, settings, scene, method);
     memcpy(q, before, SIZE);  // The game must not save these as its own.
 }
@@ -92,7 +97,8 @@ static bool start(void) {
 #define QUALITY "BeatSaber.Settings.QualitySettings"
     const struct { int *to; const char *cls, *name; } want[] = {
         { &f_quality, "BeatSaber.Settings.Settings", "quality" }, { &f_scale, QUALITY, "vrResolutionScale" }, { &f_smoothing, QUALITY, "antiAliasingLevel" }, { &f_effect, QUALITY, "mainEffect" },
-        { &f_mirror, QUALITY, "mirror" }, { &f_walls, QUALITY, "obstacles" }, { &f_distortion, QUALITY, "screenDisplacementEffects" }, { &f_smoke, QUALITY, "smokeGraphics" } };
+        { &f_mirror, QUALITY, "mirror" }, { &f_walls, QUALITY, "obstacles" }, { &f_distortion, QUALITY, "screenDisplacementEffects" }, { &f_smoke, QUALITY, "smokeGraphics" },
+        { &f_waves, QUALITY, "maxShockwaveParticles" }, { &f_burn, QUALITY, "burnMarkTrails" } };
     for (size_t i = 0; i < sizeof(want) / sizeof(*want); i++) {
         const int at = orb->field(want[i].cls, want[i].name) - 16;
         if (at < 0 || (i && at >= SIZE)) return false;

@@ -1,0 +1,8 @@
+{
+  "name": "HitsoundTweaqs",
+  "author": "GalaxyMaster2 / NSGolova / OrBeats",
+  "version": "1.0.0",
+  "description": "Chain links only. Keep original cut sounds, silence links or enable them at 50%, 80% or 100% of normal volume. Does not change note timing or pitch.",
+  "license": "GPL-3.0-only",
+  "orbeats": "0.20.0"
+}

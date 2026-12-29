@@ -1,0 +1,9 @@
+{
+  "name": "Custom Sounds",
+  "author": "OrBeats, after EnderdracheLP",
+  "version": "1.0.2",
+  "description": "Your own sounds and menu music. Put them into /data/orbeats/sounds as OGG or WAV: hit, bad-hit, miss, bomb, click, cleared, failed, firework, menu-music. Sounds that are missing stay as they are.",
+  "license": "GPL-3.0-only, with parts under MIT",
+  "origin": "https://github.com/EnderdracheLP/QuestSounds",
+  "orbeats": "0.10.0"
+}

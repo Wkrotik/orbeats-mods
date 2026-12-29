@@ -1,0 +1,9 @@
+{
+  "name": "SmoothedController",
+  "author": "Kinsi55, Kaitlyn and contributors / OrBeats",
+  "version": "1.0.0",
+  "description": "Steadier pointers in the menus, for hands that shake or tracking that jitters. You choose how much. The sabers in songs are not touched.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/FrozenAlex/SmoothedController",
+  "orbeats": "0.10.0"
+}

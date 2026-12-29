@@ -1,0 +1,9 @@
+{
+  "name": "AntiVertigo",
+  "author": "RedBrumbler / OrBeats",
+  "version": "1.0.1",
+  "description": "Puts a dark floor below you in every song, for environments that look bottomless. Three sizes, as a box or round.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/FrozenAlex/AntiVertigo",
+  "orbeats": "0.10.0"
+}

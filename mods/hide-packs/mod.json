@@ -1,0 +1,9 @@
+{
+  "name": "HidePacks",
+  "author": "ThiagoAnd / OrBeats",
+  "version": "1.0.2",
+  "description": "Takes the packs of the game that you never play out of the list, with a button below the songs of the pack. A switch on the Mods page shows them again. Your own songs and playlists always stay.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/ThiagoAnd/Quest.HidePacks",
+  "orbeats": "0.23.0"
+}

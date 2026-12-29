@@ -1,0 +1,9 @@
+{
+  "name": "Unicode",
+  "author": "OrBeats, after Metalit",
+  "version": "1.0.0",
+  "description": "Shows characters that the game has no letters for, such as Chinese, Korean, Cyrillic, symbols and emoji, instead of empty boxes. Emoji have one colour.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Metalit/Unicode",
+  "orbeats": "0.10.0"
+}

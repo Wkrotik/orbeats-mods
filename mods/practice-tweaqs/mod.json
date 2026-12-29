@@ -1,0 +1,8 @@
+{
+  "name": "PracticeTweaqs",
+  "author": "NSGolova / OrBeats",
+  "version": "1.0.0",
+  "description": "Experimental. Enable in Mods to extend the practice speed slider to 1–300% when opening Practice. Uses the game's own controls. Extreme speeds are untested.",
+  "license": "GPL-3.0-only",
+  "orbeats": "0.20.0"
+}

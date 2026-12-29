@@ -1,8 +1,8 @@
 {
   "name": "Counters",
   "author": "OrBeats, after Counters+ by Caeden117",
-  "version": "1.0.0",
-  "description": "Shows more below your score in a song: misses, the average points of your cuts for each hand, and the exact percentage.",
+  "version": "1.1.1",
+  "description": "Shows more below your score in a song: successful cuts and hit rate, misses, the average points of your cuts for each hand, and the exact percentage.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/NuggoDEV/CountersPlus",
   "orbeats": "0.10.0"

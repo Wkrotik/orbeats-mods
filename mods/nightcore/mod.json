@@ -1,0 +1,9 @@
+{
+  "name": "BSNightcore",
+  "author": "Tatenshi / OrBeats",
+  "version": "1.0.1",
+  "description": "With Faster Song the music sounds higher, and with Slower Song deeper, instead of keeping its pitch. Also in the preview and in practice, if you like.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Tatenshi/BSNightcoreQuest",
+  "orbeats": "0.10.0"
+}

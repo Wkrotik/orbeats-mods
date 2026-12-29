@@ -1,0 +1,12 @@
+{
+  "name": "PlaylistManager",
+  "author": "Metalit / OrBeats",
+  "version": "1.0.5",
+  "description": "Your playlists as packs next to your songs. A + beside each song adds it to a playlist, takes it out, starts a new one, or renames one.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Metalit/PlaylistManager",
+  "orbeats": "0.23.0",
+  "provides": [
+    "playlists"
+  ]
+}

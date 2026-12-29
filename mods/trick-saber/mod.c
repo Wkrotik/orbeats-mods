@@ -6,6 +6,20 @@
 enum { OFF, SPIN, THROW };
 ORB_CHOICE(trick, "PS Move trigger (experimental)", OFF, "Off", "Spin", "Throw and return")
 
+// PC TrickSaber SpinTrick (Toni Macaroni, MIT): signed rate and cubic input.
+// Independent hand rates like Quest Lite, expressed in turns per second on PS4.
+#define RATES "Normal", "Half", "Fast", "Reverse", "Reverse fast", "Disabled"
+ORB_CHOICE(left_spin, "Left spin", 0, RATES)
+ORB_CHOICE(right_spin, "Right spin", 0, RATES)
+ORB_SWITCH(analog, "Spin speed follows pressure", false)
+ORB_CHOICE(pull, "Trigger threshold", 0, "50%", "25%", "80%")
+static float threshold(void) { return pull.now == 1 ? .25f : pull.now == 2 ? .8f : .5f; }
+static float rate(int side, float value) {
+    const float rates[] = {2, 1, 3, -2, -3, 0};
+    unsigned setting = side ? right_spin.now : left_spin.now;
+    float speed = setting < 6 ? rates[setting] : 0;
+    return analog.now ? speed * value * value * value : speed;
+}
 #define METHODS(X) \
     X(trigger, "PSVRHelper", "GetTriggerValue", 1) \
     X(frame, "UnityEngine.Time", "get_frameCount", 0) \
@@ -13,6 +27,7 @@ ORB_CHOICE(trick, "PS Move trigger (experimental)", OFF, "Off", "Spin", "Throw a
     X(id, "UnityEngine.Object", "GetInstanceID", 0) \
     X(active, "UnityEngine.Behaviour", "get_isActiveAndEnabled", 0) \
     X(parent, "UnityEngine.Component", "GetComponentInParent", 2) \
+    X(descendant, "UnityEngine.Component", "GetComponentInChildren", 2) \
     X(transform, "UnityEngine.Component", "get_transform", 0) \
     X(child, "UnityEngine.Transform", "IsChildOf", 1) \
     X(local, "UnityEngine.Transform", "GetLocalPositionAndRotation", 2) \
@@ -45,7 +60,9 @@ static void *ancestor(void *obj, BsClass *cls) {
 }
 static bool under(void *obj, void *root) { return obj == root || BS_CODE(m_child, bool, void *, void *)(obj, root, m_child); }
 
-// Both Updates must have run this frame, in either order. Keep IDs, not managed pointers, across callbacks.
+// Keep IDs, not managed pointers, across callbacks. Stock trails run after both Updates.
+static void custom_trails(void *manager, bool disabling);
+static void (*o_manager_disable)(void *, BsMethod *);
 static struct { int frame; bool seen; float value[2]; } input;
 static struct { int frame; bool seen; int id[2]; } sabers;
 static void (*o_input)(void *, BsMethod *), (*o_sabers)(void *, BsMethod *), (*o_late)(void *, BsMethod *), (*o_disable)(void *, BsMethod *);
@@ -62,7 +79,6 @@ static void hk_input(void *self, BsMethod *method) {
 }
 static void hk_sabers(void *self, BsMethod *method) {
     o_sabers(self, method);
-    if (trick.now == OFF) return;
     int frame = STATIC(frame, int);
     bool duplicate = sabers.seen && sabers.frame == frame;
     sabers.frame = frame, sabers.seen = true;
@@ -70,6 +86,11 @@ static void hk_sabers(void *self, BsMethod *method) {
     if (duplicate || !active(self)) return;
     sabers.id[0] = instance(BS_FIELD(void *, self, f_left));
     sabers.id[1] = instance(BS_FIELD(void *, self, f_right));
+    custom_trails(self, false);
+}
+static void hk_manager_disable(void *self, BsMethod *method) {
+    custom_trails(self, true);
+    o_manager_disable(self, method);
 }
 
 struct pose { struct vec3 p; struct quat q; };
@@ -118,8 +139,11 @@ static void *cosmetic(void *model, void *saber, void *trail) {
     }
     return tr;
 }
-static void animate(void *trail, bool disabling) {
-    if (!hands[0].trail && !hands[1].trail && (disabling || trick.now == OFF || (input.value[0] < .5f && input.value[1] < .5f))) return;
+static bool idle(bool disabling) {
+    return !hands[0].trail && !hands[1].trail && (disabling || trick.now == OFF || (input.value[0] < threshold() && input.value[1] < threshold()));
+}
+static void animate(void *trail, bool disabling, bool custom) {
+    if (idle(disabling)) return;
     int id = instance(trail);
     if (!id) return;
     struct hand *h = hands[0].trail == id ? &hands[0] : hands[1].trail == id ? &hands[1] : NULL;
@@ -147,10 +171,14 @@ static void animate(void *trail, bool disabling) {
     }
     int frame = STATIC(frame, int), side = sid == sabers.id[1];
     float dt = STATIC(delta, float), value = input.value[side];
-    bool ready = !disabling && (trick.now == SPIN || trick.now == THROW) && active(trail) && active(saber)
+    // A manager can update just before PSVRHelper. Only that path may use the
+    // preceding frame's sample; a stopped input stream cannot sustain a trick.
+    bool fresh = input.frame == frame || (custom && (unsigned)frame - (unsigned)input.frame == 1);
+    bool ready = !disabling && (trick.now == SPIN || trick.now == THROW) && (custom ? active(model) : active(trail)) && active(saber)
         && sabers.seen && sabers.frame == frame && sabers.id[side] == sid && sabers.id[0] != sabers.id[1]
-        && input.seen && input.frame == frame && value >= 0 && value <= 1 && dt > 0 && dt <= .1f;
-    if (h && (!ready || h != &hands[side] || trick.now != h->mode || (value < .5f && h->mode == SPIN))) {
+        && input.seen && fresh && value >= 0 && value <= 1 && dt > 0 && dt <= .1f;
+    if (trick.now == SPIN && (value < threshold() || !rate(side, value))) ready = false;
+    if (h && (!ready || h != &hands[side] || trick.now != h->mode)) {
         place(tr, h->base);
         *h = (struct hand){0};
         return;
@@ -158,15 +186,18 @@ static void animate(void *trail, bool disabling) {
     if (!ready) return;
     if (!h) {
         h = &hands[side];
-        if (value < .5f || h->trail) return;
+        if (value < threshold() || h->trail) return;
+        static unsigned started;
+        if (started < 4) { ++started; bs_log("started %s on hand %d, %s trail", trick.now == SPIN ? "spin" : "throw", side, custom ? "disabled" : "active"); }
         *h = (struct hand){ .trail = id, .saber = sid, .model = mid, .mode = trick.now, .base = now };
     } else if (h->frame == frame) return;
     h->frame = frame;
     if (h->mode == SPIN) {
-        h->turns += dt * 2;
+        h->turns += dt * rate(side, value);
         if (h->turns >= 1) h->turns -= 1;
+        if (h->turns < 0) h->turns += 1;
     } else {
-        h->turns += dt * (value >= .5f ? 4 : -6);
+        h->turns += dt * (value >= threshold() ? 4 : -6);
         if (h->turns > 1) h->turns = 1;
         if (h->turns <= 0) {
             place(tr, h->base);
@@ -177,13 +208,42 @@ static void animate(void *trail, bool disabling) {
     h->written = moved(h);
     if (!same(now, h->written)) place(tr, h->written);
 }
+// Custom Models disables the stock SaberTrail when the model supplies effects.
+// That disables LateUpdate too. Resolve the exact model from this frame's saber
+// and retain the same hierarchy, blade marker and pose ownership checks.
+static void custom_trails(void *manager, bool disabling) {
+    if (idle(disabling)) return;
+    void *type = il2cpp_class_get_type(k_model);
+    void *managed = type ? il2cpp_type_get_object(type) : NULL;
+    if (!managed) return;
+    for (int side = 0; side < 2; ++side) {
+        void *saber = BS_FIELD(void *, manager, side ? f_right : f_left);
+        if (!bs_alive(saber)) continue;
+        void *model = BS_CODE(m_descendant, void *, void *, void *, bool)(saber, managed, true, m_descendant);
+        if (!bs_alive(model)) continue;
+        void *trail = BS_FIELD(void *, model, f_trail);
+        if (!bs_alive(trail) || active(trail) || ancestor(trail, k_saber) != saber || ancestor(trail, k_model) != model) continue;
+        animate(trail, disabling, true);
+    }
+}
 static void hk_late(void *self, BsMethod *method) {
     o_late(self, method);
-    animate(self, false);
+    animate(self, false, false);
 }
 static void hk_disable(void *self, BsMethod *method) {
-    animate(self, true);
+    animate(self, true, false);
     o_disable(self, method);
+}
+static bool install_hooks(void) {
+    if (!bs_hook("SaberTrail", "OnDisable", 0, (void *)hk_disable, (void **)&o_disable)
+        || !bs_hook("PSVRHelper", "Update", 0, (void *)hk_input, (void **)&o_input)
+        || !bs_hook("SaberManager", "Update", 0, (void *)hk_sabers, (void **)&o_sabers)
+        || !bs_hook("SaberTrail", "LateUpdate", 0, (void *)hk_late, (void **)&o_late)) return false;
+    // On PS4 2.04 this is a short jump stub. Don't bypass the loader's relocation
+    // checks: inactive trails can also restore on the next manager update.
+    if (!bs_hook("SaberManager", "OnDisable", 0, (void *)hk_manager_disable, (void **)&o_manager_disable))
+        bs_log("manager cleanup unavailable; using update and trail cleanup");
+    return true;
 }
 static bool start(void) {
     if (!bs_runtime_ready() || !(k_model = bs_class("SaberModelController")) || !(k_saber = bs_class("Saber"))) return false;
@@ -193,9 +253,6 @@ static bool start(void) {
 #define X(id, cls, name) if ((f_##id = bs_field(cls, name)) < 0) return false;
     FIELDS(X)
 #undef X
-    return bs_hook("SaberTrail", "OnDisable", 0, (void *)hk_disable, (void **)&o_disable)
-        && bs_hook("PSVRHelper", "Update", 0, (void *)hk_input, (void **)&o_input)
-        && bs_hook("SaberManager", "Update", 0, (void *)hk_sabers, (void **)&o_sabers)
-        && bs_hook("SaberTrail", "LateUpdate", 0, (void *)hk_late, (void **)&o_late);
+    return install_hooks();
 }
-ORB_MOD("TrickSaber", start, &trick)
+ORB_MOD("TrickSaber", start, &trick, &left_spin, &right_spin, &analog, &pull)

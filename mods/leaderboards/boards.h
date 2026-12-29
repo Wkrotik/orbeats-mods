@@ -175,6 +175,6 @@ static enum board_result board_load(const struct board_reader *r, const struct b
 // As ScoreSaber writes it on PC: the name, then the accuracy and the points in small.
 static void board_text(char *out, size_t size, const struct board_row *row, bool details) {
     int n = snprintf(out, size, "%s", row->name);
-    if (details && row->accuracy > 0 && n > 0 && (size_t)n < size) n += snprintf(out + n, size - (size_t)n, " <size=75%%><color=#FFD42A>%.2f%%</color></size>", (double)row->accuracy * 100);
-    if (details && row->pp > 0 && n > 0 && (size_t)n < size) snprintf(out + n, size - (size_t)n, " <size=75%%><color=#8992E8>%.0fpp</color></size>", (double)row->pp);
+    if (details && row->accuracy > 0 && n > 0 && (size_t)n < size) n += snprintf(out + n, size - (size_t)n, " %.2f%%", (double)row->accuracy * 100);
+    if (details && row->pp > 0 && n > 0 && (size_t)n < size) snprintf(out + n, size - (size_t)n, " %.0fpp", (double)row->pp);
 }
