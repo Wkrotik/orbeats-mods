@@ -28,6 +28,8 @@ static BsMethod *run_methods(BsClass *c, void **it) {
     return *it = (void *)(i + 1), i < 3 ? &each[i] : NULL;
 }
 static const void *run_param(BsMethod *m, uint32_t i) { assert(!i); return as(m)->cls; }
+// The game gives a method to the functions it calls only through an interface. A direct call leaves there what happened to be in the register.
+#define ANYTHING ((BsMethod *)1)
 static void *GAME_USER(void *model);
 static bool no_tasks;
 static void *g_asked_user;
@@ -69,7 +71,7 @@ static int fields(const char *cls, const char *name) {
 // ---- The game
 #define SAME(o, s) (!strcmp(game_text(o), s))
 static void *user_model, *stock_task;
-static void *GAME_USER(void *model) { assert(model); return ((void *(*)(void *, void *, BsMethod *))game_code("PS4PlatformUserModel", "GetUserInfo"))(user_model, NULL, game_method("PS4PlatformUserModel", "GetUserInfo", 1)); }
+static void *GAME_USER(void *model) { assert(model); return ((void *(*)(void *, void *, BsMethod *))game_code("PS4PlatformUserModel", "GetUserInfo"))(user_model, NULL, ANYTHING); }
 static void *stock_answer(void *self) { assert(self); return stock_task; }
 static void *all_songs[2];
 static void *find_level(void *model, void *id) {
@@ -219,9 +221,9 @@ int main(void) {
 #define PROVIDER ORB_FIELD(void *, lift, game_field("any", "_authenticationTokenProviderTask"))
 #define OPEN() GAME(MODE, "DidActivate", (void *, bool, bool, bool, BsMethod *), mode, true, true, false, NULL)
 #define LEAVE(removed) GAME(MODE, "DidDeactivate", (void *, bool, bool, BsMethod *), mode, removed, false, NULL)
-#define TASK(cls, name, argc) ((struct task *)CALL_(void *, cls, name, (void *, void *, BsMethod *), user_model, NULL, game_method(cls, name, argc)))
+#define TASK(cls, name, argc) ((struct task *)CALL_(void *, cls, name, (void *, void *, BsMethod *), user_model, NULL, ANYTHING))
 #define URL(name) game_text(AT(config, "NetworkConfigSO", name, void *))
-#define STATUS_OF(id) CALL_(struct task *, "NetworkPlayerEntitlementChecker", "GetEntitlementStatus", (void *, void *, BsMethod *), checker, game_string(id), game_method("NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1))
+#define STATUS_OF(id) CALL_(struct task *, "NetworkPlayerEntitlementChecker", "GetEntitlementStatus", (void *, void *, BsMethod *), checker, game_string(id), ANYTHING)
 #define VALID(cls, name) CALL_(bool, cls, name, (void *, BsMethod *), status, NULL)
 #define LEVEL(id) CALL_(void *, "BeatmapLevelsModel", "GetBeatmapLevel", (void *, void *, BsMethod *), model, game_string(id), NULL)
 
@@ -248,7 +250,7 @@ int main(void) {
     called.now = 1, who = TASK("PS4PlatformUserModel", "GetUserInfo", 1);
     assert(SAME(AT(who->value.object, "UserInfo", "platformUserId", void *), number)), assert(!strncmp(game_text(AT(who->value.object, "UserInfo", "userName", void *)), "Player ", 7));
     AT(user_model, "PlatformAuthenticationTokenProvider", "_userId", void *) = game_string(number);
-    who = CALL_(struct task *, "PlatformAuthenticationTokenProvider", "GetAuthenticationToken", (void *, BsMethod *), user_model, game_method("PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0));
+    who = CALL_(struct task *, "PlatformAuthenticationTokenProvider", "GetAuthenticationToken", (void *, BsMethod *), user_model, ANYTHING);
     assert(!strcmp(who->type, "Task<AuthenticationToken>") && who->value.token.platform == 4 && SAME(who->value.token.user, number) && *game_text(who->value.token.token));
     assert(TASK(MODE, "CheckPsPremiumAvailabilityAsync", 1)->value.yes && TASK(MODE, "CheckPsMultiplayerAvailabilityAsync", 1)->value.yes);
     no_tasks = true, assert((void *)TASK(MODE, "CheckPsPremiumAvailabilityAsync", 1) == stock_task), no_tasks = false;

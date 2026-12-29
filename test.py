@@ -90,6 +90,22 @@ def remembered(folder):
     return found
 
 
+def wrong_methods(code):
+    """Hooks that use their last argument, the method, for more than handing it on to the original. Only calls through an interface set it."""
+    found = set()
+    for hook in re.finditer(r"^static [^\n;]*?\b(hk_\w+)\(([^)]*)\)\s*\{", code, re.M):
+        name, depth, end = re.findall(r"\w+", hook[2])[-1], 1, hook.end()
+        if name != "method":
+            continue
+        while depth and end < len(code):
+            depth += (code[end] == "{") - (code[end] == "}")
+            end += 1
+        body = re.sub(r"//[^\n]*", "", code[hook.end():end]).replace("(void)method", "")
+        if re.search(r"\bmethod\b", re.sub(r"\bo_\w+\([^;]*?\bmethod\)", "", body)):
+            found.add(hook[1])
+    return found
+
+
 def main():
     subprocess.run([sys.executable, ROOT / "build.py", "--check"], check=True)
     assert (ROOT / "sdk/orbeats_mod.h").read_bytes() == (PLUGIN / "include/orbeats_mod.h").read_bytes(), "sdk/orbeats_mod.h is not the one of OrBeats"
@@ -115,6 +131,10 @@ def main():
         assert len(icons) > 20 and not dark, f"white icons get dark edges when the game draws them smaller: {dark}"
         lost = {path.name: names for path in sorted((ROOT / "mods").iterdir()) if (names := remembered(path) ^ set(UNKEPT.get(path.name, {})))}
         assert not lost, f"BS_KEEP() is missing, or UNKEPT in test.py names what is no longer there: {lost}"
+        assert wrong_methods("static void hk_a(void *self, BsMethod *method) { o_a(self, method); done(method, 1); }") == {"hk_a"}
+        assert not wrong_methods("static void hk_a(void *self, BsMethod *method) { if (x) { o_a(f(self), method); } }")
+        wrong = {path.parent.name: names for path in sorted((ROOT / "mods").glob("*/mod.c")) if (names := wrong_methods(path.read_text()))}
+        assert wrong == {"better-song-list": {"hk_set"}}, f"a hook relies on the method it is given: {wrong}"  # That one keeps it for the original.
         mods, methods, hooks, options, fields, classes = [], set(), set(), {}, set(), set()
         for path in sorted((ROOT / "mods").iterdir()):
             code = (path / "mod.c").read_text()

@@ -43,6 +43,8 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
     X(id_mode, "BeatmapKey", "beatmapCharacteristic") X(id_difficulty, "BeatmapKey", "difficulty") \
     X(ticking, "MultiplayerPsPlusFeatureNotifier", "_coroutine") X(mode_name, "BeatmapCharacteristicSO", "_serializedName") X(cover, "LevelBar", "_defaultArtworkImage")
 #define METHODS(X) \
+    X(plus, MODE, "CheckPsPremiumAvailabilityAsync", 1) X(online, MODE, "CheckPsMultiplayerAvailabilityAsync", 1) X(user, "PS4PlatformUserModel", "GetUserInfo", 1) \
+    X(token, "PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0) X(entitled, "NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1) \
     X(info_new, "UserInfo", ".ctor", 3) X(state, "MultiplayerSessionManager", "SetLocalPlayerState", 2) X(put, "LiteNetLib.Utils.NetDataWriter", "Put", 3) \
     X(level_new, "BeatmapLevel", ".ctor", 17) X(keys, "BeatmapLevel", "GetBeatmapKeys", 0) X(media_new, "StaticPreviewMediaData", ".ctor", 2) \
     X(pack_of, "BeatmapLevelsModel", "GetLevelPackForLevelId", 1) X(level_of, "BeatmapLevelsModel", "GetBeatmapLevel", 1) X(mask_of, "SongPackMask", "op_Implicit", 1) X(all, "UnityEngine.Resources", "FindObjectsOfTypeAll", 1)
@@ -91,6 +93,7 @@ static void *text(const char *s) { return il2cpp_string_new(s); }
 static void *keep(void *object) { if (object) il2cpp_gchandle_new(object, false); return object; }  // Until the game ends.
 
 // A finished Task<T> with this value, for a method that returns one. NULL when it can't be made; then the game's own method has to answer.
+// `method` is one that was looked up. What a hook gets as its last argument is only right when the game calls through an interface; otherwise it is anything.
 static void *done(BsMethod *method, void *value) {
     BsClass *task = il2cpp_class_from_type(il2cpp_method_get_return_type(method));
     void *it = NULL, *thrown = NULL, *with[] = { value };
@@ -178,7 +181,7 @@ static void *hk_user(void *self, void *cancel, BsMethod *method) {
     void *info = il2cpp_object_new(k_info);
     if (!info) return o_user(self, cancel, method);
     BS_CODE(m_info_new, void, void *, int, void *, void *)(info, 3, text(id), name, m_info_new);  // 3: PS4
-    void *task = done(method, info);
+    void *task = done(m_user, info);
     return task ? task : o_user(self, cancel, method);
 }
 // The servers ask PC and Quest for a token of their shop, and the PS4 only for any text.
@@ -190,13 +193,13 @@ static void *hk_token(void *self, BsMethod *method) {
     BS_FIELD(uint8_t, value, f_at_platform - 0x10) = 4;  // PS4
     BS_FIELD(void *, value, f_at_user - 0x10) = BS_FIELD(void *, self, f_token_user), BS_FIELD(void *, value, f_at_name - 0x10) = BS_FIELD(void *, self, f_token_name);
     BS_FIELD(void *, value, f_at_token - 0x10) = text("OrBeats");
-    void *task = done(method, value);
+    void *task = done(m_token, value);
     return task ? task : o_token(self, method);
 }
 static void *(*o_plus)(void *, void *, BsMethod *), *(*o_online)(void *, void *, BsMethod *);
 static void *yes(BsMethod *method) { bool value = true; return done(method, &value); }
-static void *hk_plus(void *self, void *cancel, BsMethod *method) { void *task = ours() ? yes(method) : NULL; return task ? task : o_plus(self, cancel, method); }
-static void *hk_online(void *self, void *cancel, BsMethod *method) { void *task = ours() ? yes(method) : NULL; return task ? task : o_online(self, cancel, method); }
+static void *hk_plus(void *self, void *cancel, BsMethod *method) { void *task = ours() ? yes(m_plus) : NULL; return task ? task : o_plus(self, cancel, method); }
+static void *hk_online(void *self, void *cancel, BsMethod *method) { void *task = ours() ? yes(m_online) : NULL; return task ? task : o_online(self, cancel, method); }
 static void (*o_notifier)(void *, BsMethod *);
 static void hk_notifier(void *self, BsMethod *method) { if (!ours()) o_notifier(self, method); }  // Tells Sony's service every second that it is in use.
 static void (*o_notifier_end)(void *, BsMethod *);
@@ -298,7 +301,7 @@ static void *hk_entitled(void *self, void *id, BsMethod *method) {
     void *model = BS_FIELD(void *, self, f_checker_model);
     const struct own_song *s = songs_on() ? song_of(level, NULL) : NULL;
     int answer = s && model && o_level(model, id, m_level_of) && needs_nothing(level) ? OK : NOT_OWNED;
-    void *task = done(method, &answer);
+    void *task = done(m_entitled, &answer);
     return task ? task : o_entitled(self, id, method);
 }
 
