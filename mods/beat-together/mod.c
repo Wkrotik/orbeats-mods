@@ -25,7 +25,9 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
 #define LISTS "LevelFilteringNavigationController"
 #define KEY "BeatmapKeyNetSerializable"
 
+#define SESSIONS "BGNet.Core.GameLift.GameLiftPlayerSessionProvider"
 #define FIELDS(X) \
+    X(account_flag, SESSIONS, "_xPlatformAuthFeatureFlag") X(account_on, "XPlatformAuthFeatureFlag", "<UseXPlatformAuth>k__BackingField") \
     X(provided, "HMUI.FlowCoordinator", "_viewControllersWereProvided") X(first_screen, "HMUI.FlowCoordinator", "_providedMainViewController") X(joining, MODE, "_joiningLobbyViewController") \
     X(unified, MODE, "_unifiedNetworkPlayerModel") X(status, MODE, "_multiplayerStatusModel") X(config, "MultiplayerStatusModel", "_networkConfig") \
     X(gamelift, "UnifiedNetworkPlayerModel", "_gameLiftNetworkPlayerModel") \
@@ -116,7 +118,7 @@ static void *done(BsMethod *method, void *value) {
 
 static struct server g_server;
 static int g_used = STOCK;             // What the game has been told last.
-static bool g_inside, g_new_status, g_new_quick;  // Between opening and leaving multiplayer; whether the answers of another server have to go.
+static bool g_said, g_inside, g_new_status, g_new_quick;  // Between opening and leaving multiplayer; whether the answers of another server have to go.
 static struct { void *api, *status, *quick; int most; bool force, known; } g_stock;
 static bool ours(void) { return g_used != STOCK; }
 
@@ -495,7 +497,7 @@ static void hk_open(void *self, bool first, bool added, bool enabling, BsMethod 
     void *status = BS_FIELD(void *, self, f_status), *config = status ? BS_FIELD(void *, status, f_config) : NULL;
     if (added && config && BS_FIELD(void *, config, 0) == k_config) {
         const int before = g_used;
-        use_server(config), g_inside = true;
+        use_server(config), g_inside = true, g_said = false;
         if (ours()) find_songs();
         // The game asked PSN who plays when it started, or will not ask again. It gets a new answer now.
         void *unified = BS_FIELD(void *, self, f_unified), *model = (ours() || before != g_used) && unified ? BS_FIELD(void *, unified, f_gamelift) : NULL, *thrown = NULL;
@@ -526,10 +528,29 @@ static void (*o_trust)(void *, void *, void *, void *, BsMethod *);
 static void hk_trust(void *self, void *at, void *certificate, void *chain, BsMethod *method) { if (!ours()) o_trust(self, at, certificate, chain, method); }  // It would have to be from Beat Games.
 static void (*o_connect)(void *, BsMethod *);
 static void hk_connect(void *self, BsMethod *method) {
-    if (ours()) BS_FIELD(bool, self, f_ssl) = !g_server.plain, BS_FIELD(bool, self, f_validate) = false;
+    if (ours()) BS_FIELD(bool, self, f_ssl) = !g_server.plain, BS_FIELD(bool, self, f_validate) = false, bs_log("connecting to the room");
     o_connect(self, method);
 }
-// The version in the question for a room. The PS4 counts differently, so it says which protocol it speaks.
+// The version in the question for a room. The PS4 counts differently, so it says which protocol it speaks: a room throws out everyone who says another one.
+// The compiler may have put the question's constructor into the function that asks, so the version is also replaced where the game reads it, and in the finished text.
+static void *(*o_version)(BsMethod *);
+static void *hk_version(BsMethod *method) {
+    void *version = o_version(method);
+    if (!ours() || !g_inside) return version;
+    char own[32];
+    if (!g_said) ascii(version, own, sizeof(own)), bs_log("this game calls itself %s, the server hears " PLAYS_AS, own[0] ? own : "nothing"), g_said = true;
+    return text(PLAYS_AS);
+}
+static void (*o_content)(void *, void *, void *, void *, BsMethod *);
+static void hk_content(void *self, void *content, void *encoding, void *kind, BsMethod *method) {
+    static char was[4000], now[4000 + sizeof(PLAYS_AS)];
+    char *version, *end;
+    if (ours() && g_inside && ascii(content, was, sizeof(was)) && strstr(was, "\"service_environment\"") && (version = strstr(was, "\"version\":\"")) && (end = strchr(version += 11, '"'))) {
+        *end = 0, bs_log("asking the server for a room, as %s", version);
+        if (strcmp(version, PLAYS_AS)) *version = 0, snprintf(now, sizeof(now), "%s" PLAYS_AS "\"%s", was, end + 1), content = text(now);
+    }
+    o_content(self, content, encoding, kind, method);
+}
 struct songs_asked { uint64_t part[5]; };
 struct room_asked { uint32_t part[6]; };
 static void (*o_ask)(void *, void *, int, void *, struct songs_asked, struct room_asked, uint8_t, void *, void *, void *, void *, void *, void *, void *, BsMethod *);
@@ -538,11 +559,36 @@ static void hk_ask(void *self, void *version, int service, void *user, struct so
     char own[32];
     if (ours()) {
         ascii(version, own, sizeof(own));
-        bs_log("this game calls itself %s, the server hears " PLAYS_AS, own[0] ? own : "nothing");
+        if (strcmp(own, PLAYS_AS)) bs_log("the question for a room said %s", own[0] ? own : "nothing");
         version = text(PLAYS_AS);
     }
     o_ask(self, version, service, user, songs, room, platform, account, token, secret, code, times, ticket, placement, method);
 }
+
+// The way into a room, step by step, for the log. Without a Meta account there is no token of it, so the game must not wait for one.
+static void *(*o_session)(void *, void *, void *, struct songs_asked, struct room_asked, void *, void *, void *, BsMethod *);
+static void *hk_session(void *self, void *tokens, void *user, struct songs_asked songs, struct room_asked room, void *secret, void *code, void *cancel, BsMethod *method) {
+    void *flag = BS_FIELD(void *, self, f_account_flag);
+    if (ours()) {
+        bs_log("looking for a room: %s", code && BS_FIELD(int, code, 0x10) ? "with a code" : secret && BS_FIELD(int, secret, 0x10) ? "a new one" : "any");
+        if (flag && BS_FIELD(bool, flag, f_account_on)) BS_FIELD(bool, flag, f_account_on) = false, bs_log("no Meta account is asked for");
+    }
+    return o_session(self, tokens, user, songs, room, secret, code, cancel, method);
+}
+static void (*o_found)(void *, void *, void *, int, void *, void *, void *, struct songs_asked, struct room_asked, BsMethod *);
+static void hk_found(void *self, void *player, void *host, int port, void *game, void *secret, void *code, struct songs_asked songs, struct room_asked room, BsMethod *method) {
+    char at[80];
+    if (ours()) ascii(host, at, sizeof(at)), bs_log("the server has a room at %s:%d", at, port);
+    o_found(self, player, host, port, game, secret, code, songs, room, method);
+}
+static void (*o_failed_1)(void *, int, BsMethod *), (*o_failed_2)(void *, int, void *, BsMethod *), (*o_dialog)(void *, int, int, BsMethod *);
+static void hk_failed_1(void *self, int reason, BsMethod *method) { if (ours()) bs_log("no connection, reason %d", reason); o_failed_1(self, reason, method); }
+static void hk_failed_2(void *self, int reason, void *message, BsMethod *method) {
+    char why[300];
+    if (ours()) utf8(message, why, sizeof(why)), bs_log("no connection, reason %d: %s", reason, why);
+    o_failed_2(self, reason, message, method);
+}
+static void hk_dialog(void *self, int type, int reason, BsMethod *method) { if (ours()) bs_log("the game shows connection error %d, way in %d", reason, type); o_dialog(self, type, reason, method); }
 
 static bool start(void) {
     bool ok = bs_runtime_ready();
@@ -561,6 +607,11 @@ static bool start(void) {
     if (!ok) return false;
 #define ON(id) (void *)hk_##id, (void **)&o_##id
     // Without one of these a room still works.
+    (void)bs_hook("System.Net.Http.StringContent", ".ctor", 3, ON(content)),
+    (void)bs_hook("GameLiftConnectionManager", "HandleConnectToServerSuccess", 8, ON(found)),
+    (void)bs_hook("ConnectionFailedException", ".ctor", 1, ON(failed_1)),
+    (void)bs_hook("ConnectionFailedException", ".ctor", 2, ON(failed_2)),
+    (void)bs_hook(MODE, "PresentConnectionErrorDialog", 2, ON(dialog)),
     (void)bs_hook("MultiplayerPsPlusFeatureNotifier", "OnEnable", 0, ON(notifier)),
     (void)bs_hook("MultiplayerPsPlusFeatureNotifier", "OnDisable", 0, ON(notifier_end)),
     (void)bs_hook("ClientCertificateValidator", "ValidateCertificateChainInternal", 3, ON(trust)),
@@ -579,6 +630,8 @@ static bool start(void) {
            bs_hook("IgnoranceCore.IgnoranceClient", "Start", 0, ON(connect)) &&
            bs_hook("MultiplayerStatusModel", "IsAvailabilityTaskValid", 0, ON(status_valid)) &&
            bs_hook("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid", 0, ON(quick_valid)) &&
+           bs_hook("UnityEngine.Application", "get_version", 0, ON(version)) &&
+           bs_hook(SESSIONS, "GetGameLiftPlayerSessionInfo", 7, ON(session)) &&
            bs_hook("BGNet.Core.GameLift.GetMultiplayerInstanceRequest", ".ctor", 13, ON(ask)) &&
            bs_hook("MultiplayerSessionManager", "StartSession", 2, ON(begin)) &&
            bs_hook("MultiplayerSessionManager", "HandlePlayerConnected", 1, ON(joined)) &&

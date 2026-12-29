@@ -115,6 +115,26 @@ static void ask(void *self, void *version, int service, void *user, struct songs
 }
 #define ASK(version) CALL_(void, REQUEST, ".ctor", (void *, void *, int, void *, struct songs_asked, struct room_asked, uint8_t, void *, void *, void *, void *, void *, void *, void *, void *), asked_version, game_string(version), 1, \
     NUMBER(2), (struct songs_asked){ { 1, 2, 3, 4, 5 } }, (struct room_asked){ { 1, 2, 3, 4, 5, 6 } }, 4, NUMBER(7), NUMBER(8), NUMBER(9), NUMBER(10), NUMBER(11), NUMBER(12), NUMBER(13), NUMBER(14))
+static void *own_version(void) { return game_string("2.04"); }
+static char content_now[400];
+static void content(void *self, void *s) { assert(self), strcpy(content_now, game_text(s)); }
+static bool flag_seen;
+static void *session_info(void *self, void *tokens, void *user, struct songs_asked songs, struct room_asked room, void *secret, void *code, void *cancel, void *method) {
+    assert(tokens == NUMBER(1) && user == NUMBER(2) && songs.part[4] == 5 && room.part[5] == 6 && secret && code && cancel == NUMBER(6) && method == NUMBER(7));
+    return flag_seen = AT(AT(self, SESSIONS, "_xPlatformAuthFeatureFlag", void *), "XPlatformAuthFeatureFlag", "<UseXPlatformAuth>k__BackingField", bool), self;
+}
+static int found_port;
+static void found(void *self, void *player, void *host, int port, void *room_id, void *secret, void *code, struct songs_asked songs, struct room_asked room, void *method) {
+    assert(self && player == NUMBER(1) && host && room_id == NUMBER(3) && secret == NUMBER(4) && code == NUMBER(5) && songs.part[4] == 5 && room.part[5] == 6 && method == NUMBER(6)), found_port = port;
+}
+static int failures;
+static void failed_1(void *self, int reason) { assert(self && reason == 3), failures++; }
+static void failed_2(void *self, int reason, void *message) { assert(self && reason == 5 && message), failures++; }
+static void dialog(void *self, int type, int reason) { assert(self && type == 1 && reason == 5), failures++; }
+#define VERSION() game_text(CALL_(void *, "UnityEngine.Application", "get_version", (BsMethod *), ANYTHING))
+#define CONTENT(s) CALL_(void, "System.Net.Http.StringContent", ".ctor", (void *, void *, void *, void *, BsMethod *), asked_online, game_string(s), NULL, NULL, NULL)
+#define SESSION(provider) CALL_(void *, SESSIONS, "GetGameLiftPlayerSessionInfo", (void *, void *, void *, struct songs_asked, struct room_asked, void *, void *, void *, void *), provider, NUMBER(1), NUMBER(2), \
+    (struct songs_asked){ { 1, 2, 3, 4, 5 } }, (struct room_asked){ { 1, 2, 3, 4, 5, 6 } }, game_string("secret"), game_string(""), NUMBER(6), NUMBER(7))
 static bool stock_valid(void *self) { assert(self); return true; }
 static int kind_now, trusted, connected_ssl, notified;
 static void kind(void *self, int k) { assert(self), kind_now = k; }
@@ -224,6 +244,8 @@ int main(void) {
     DEF("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", 1, kind), DEF("ClientCertificateValidator", "ValidateCertificateChainInternal", 3, trust), DEF("MultiplayerPsPlusFeatureNotifier", "OnEnable", 0, notify);
     DEF("IgnoranceCore.IgnoranceClient", "Start", 0, connect_now), DEF(LISTS, "Setup", 5, lists), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_of), DEF("SongPackMask", "op_Implicit", 1, mask_of);
     DEF("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, no_bars), DEF("StaticPreviewMediaData", ".ctor", 2, media), DEF("UserInfo", ".ctor", 3, info_new);
+    DEF("UnityEngine.Application", "get_version", 0, own_version), DEF("System.Net.Http.StringContent", ".ctor", 3, content), DEF(SESSIONS, "GetGameLiftPlayerSessionInfo", 7, session_info);
+    DEF("GameLiftConnectionManager", "HandleConnectToServerSuccess", 8, found), DEF("ConnectionFailedException", ".ctor", 1, failed_1), DEF("ConnectionFailedException", ".ctor", 2, failed_2), DEF(MODE, "PresentConnectionErrorDialog", 2, dialog);
     assert(start());
 
     void *mode = game_new(MODE), *status = game_new("MultiplayerStatusModel"), *config = game_new("NetworkConfigSO"), *unified = game_new("unified"), *lift = game_new("lift"), *model = game_new("BeatmapLevelsModel");
@@ -250,6 +272,10 @@ int main(void) {
     where.now = STOCK, OPEN();
     assert(!strcmp(URL("_graphUrl"), "https://stock") && !PROVIDER && (void *)PLUS() == stock_task && (void *)TASK("PS4PlatformUserModel", "GetUserInfo", 1) == stock_task);
     ASK("2.04"), assert(!strcmp(asked_version, "2.04"));
+#define QUESTION(version) "{\"version\":\"" version "\",\"service_environment\":1,\"user_id\":\"ab\"}"
+    void *provider = game_new("provider"), *flag = AT(provider, SESSIONS, "_xPlatformAuthFeatureFlag", void *) = game_new("flag");
+    AT(flag, "XPlatformAuthFeatureFlag", "<UseXPlatformAuth>k__BackingField", bool) = true;
+    assert(!strcmp(VERSION(), "2.04") && SESSION(provider) == provider && flag_seen), CONTENT(QUESTION("2.04")), assert(!strcmp(content_now, QUESTION("2.04")));
     GAME("ClientCertificateValidator", "ValidateCertificateChainInternal", (void *, void *, void *, void *, BsMethod *), mode, NULL, NULL, NULL, NULL), assert(trusted == 1);
     GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 1, 0, 0, 0 } }, NULL, 3, true, false, NULL), assert(list_mask.part[0] == 1 && !list_mask.part[1] && !list_tab);
     assert(LEVEL(CUSTOM HASH_C) == NULL && (void *)STATUS_OF(LOCAL) == stock_task && g_songs < 0);
@@ -276,6 +302,13 @@ int main(void) {
     forgets = true, OPEN(), assert(provided_times == 1 && AT(mode, "HMUI.FlowCoordinator", "_providedMainViewController", void *) == AT(mode, MODE, "_joiningLobbyViewController", void *)), forgets = false;
     ASK("1.40.7_1"), assert(!strcmp(asked_version, "1.40.8"));  // The matchmaker would take it, but not the room.
     ASK("2.04"), assert(!strcmp(asked_version, "1.40.8"));
+    // The game may ask without the constructor. Then the version has to be right in what it reads and in what it sends.
+    assert(!strcmp(VERSION(), "1.40.8") && SESSION(provider) == provider && !flag_seen);
+    CONTENT(QUESTION("2.04")), assert(!strcmp(content_now, QUESTION("1.40.8"))), CONTENT(QUESTION("1.40.8")), assert(!strcmp(content_now, QUESTION("1.40.8")));
+    CONTENT("{\"version\":\"2.04\"}"), assert(!strcmp(content_now, "{\"version\":\"2.04\"}")), CONTENT("{\"service_environment\":1,\"version\":\"2"), assert(!strcmp(content_now, "{\"service_environment\":1,\"version\":\"2"));
+    CALL_(void, "GameLiftConnectionManager", "HandleConnectToServerSuccess", (void *, void *, void *, int, void *, void *, void *, struct songs_asked, struct room_asked, void *), mode, NUMBER(1), game_string("127.0.0.1"), 30001, NUMBER(3), NUMBER(4),
+          NUMBER(5), (struct songs_asked){ { 1, 2, 3, 4, 5 } }, (struct room_asked){ { 1, 2, 3, 4, 5, 6 } }, NUMBER(6)), assert(found_port == 30001 && strstr(game_log, "127.0.0.1:30001"));
+    failures = 0, hk_failed_1(mode, 3, NULL), hk_failed_2(mode, 5, game_string("why"), NULL), GAME(MODE, "PresentConnectionErrorDialog", (void *, int, int, BsMethod *), mode, 1, 5, NULL), assert(failures == 3 && strstr(game_log, "reason 5: why"));
     GAME("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", (void *, int, BsMethod *), unified, 1, NULL), assert(kind_now == 0);
     GAME("ClientCertificateValidator", "ValidateCertificateChainInternal", (void *, void *, void *, void *, BsMethod *), mode, NULL, NULL, NULL, NULL), assert(trusted == 1);
     AT(client, "IgnoranceCore.IgnoranceClient", "UseSsl", bool) = AT(client, "IgnoranceCore.IgnoranceClient", "ValidateCertificate", bool) = true;

@@ -160,6 +160,7 @@ def main():
             options[path.name] = [(k, 2 if kind == "SWITCH" else rest.count('"') // 2 - 1) for kind, k, rest in re.findall(r"^ORB_(SWITCH|CHOICE)\((\w+), (.*?)\)$", code, re.M | re.S)]
         if (PLUGIN.parent / "private/game-names.txt").exists():
             have, known, all_classes, twins, code_at = game_names()
+            methods, hooks = ({m for m in some if not m[0].startswith("System.Net.")} for some in (methods, hooks))  # The list of names leaves the libraries out.
             assert not [m for m in methods if have[m] != 1] and not fields - known, ([m for m in methods if have[m] != 1], fields - known)
             assert not (gone := {c for c in classes if c not in all_classes and not c.startswith(("System.", "UnityEngine."))}), gone
             # Methods with the same code are one in the game, so a hook for one of them is called for all, with other objects.
