@@ -26,7 +26,11 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
 #define KEY "BeatmapKeyNetSerializable"
 
 #define SESSIONS "BGNet.Core.GameLift.GameLiftPlayerSessionProvider"
+#define QUICK "JoinQuickPlayViewController"
 #define FIELDS(X) \
+    X(hard_list, QUICK, "_beatmapDifficultyDropdown") X(pack_list, QUICK, "_songPacksDropdown") X(hard_all, "BeatmapDifficultyDropdown", "<includeAllDifficulties>k__BackingField") \
+    X(hard_data, "BeatmapDifficultyDropdown", "_beatmapDifficultyData") X(pack_ready, "QuickPlaySongPacksDropdown", "_initialized") X(pack_given, "QuickPlaySongPacksDropdown", "_quickPlaySongPacksOverride") \
+    X(quick_packs, "QuickPlaySetupData", "quickPlayAvailablePacksOverride") \
     X(account_flag, SESSIONS, "_xPlatformAuthFeatureFlag") X(account_on, "XPlatformAuthFeatureFlag", "<UseXPlatformAuth>k__BackingField") \
     X(provided, "HMUI.FlowCoordinator", "_viewControllersWereProvided") X(first_screen, "HMUI.FlowCoordinator", "_providedMainViewController") X(joining, MODE, "_joiningLobbyViewController") \
     X(unified, MODE, "_unifiedNetworkPlayerModel") X(status, MODE, "_multiplayerStatusModel") X(config, "MultiplayerStatusModel", "_networkConfig") \
@@ -46,6 +50,7 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
     X(id_mode, "BeatmapKey", "beatmapCharacteristic") X(id_difficulty, "BeatmapKey", "difficulty") \
     X(ticking, "MultiplayerPsPlusFeatureNotifier", "_coroutine") X(mode_name, "BeatmapCharacteristicSO", "_serializedName") X(cover, "LevelBar", "_defaultArtworkImage")
 #define METHODS(X) \
+    X(hard_start, "BeatmapDifficultyDropdown", "Start", 0) X(hard_end, "BeatmapDifficultyDropdown", "OnDestroy", 0) \
     X(plus, "PS4PSPlusHelper", "GetPremiumStatusAsync", 1) X(online, "PS4OnlineServicesAvailabilityModel", "GetOnlineServicesAvailabilityAsync", 0) X(provide, "HMUI.FlowCoordinator", "ProvideInitialViewControllers", 5) \
     X(user, "PS4PlatformUserModel", "GetUserInfo", 1) \
     X(token, "PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0) X(entitled, "NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1) \
@@ -118,7 +123,7 @@ static void *done(BsMethod *method, void *value) {
 
 static struct server g_server;
 static int g_used = STOCK;             // What the game has been told last.
-static bool g_said, g_inside, g_new_status, g_new_quick;  // Between opening and leaving multiplayer; whether the answers of another server have to go.
+static bool g_said, g_inside, g_new_status, g_new_quick, g_new_lists;  // Between opening and leaving multiplayer; whether the answers of another server have to go.
 static struct { void *api, *status, *quick; int most; bool force, known; } g_stock;
 static bool ours(void) { return g_used != STOCK; }
 
@@ -147,8 +152,10 @@ static void use_server(void *config) {
     struct server s = { "http://master.beattogether.systems:8989", "http://master.beattogether.systems/status", 20, true };
     if (to == OWN_SERVER && !own_server(&s)) bs_log("no server in " ORB_HOME "/beat-together.json: it needs ApiUrl and StatusUri. The game's own is used"), to = STOCK;
     if (to == g_used && (to == STOCK || !memcmp(&s, &g_server, sizeof(s)))) return;
-    g_used = to, g_server = s, g_new_status = g_new_quick = true;
-    BS_SET(config, f_api, ours() ? text(s.api) : g_stock.api), BS_SET(config, f_status_url, ours() ? text(s.status) : g_stock.status), BS_SET(config, f_quick_url, ours() ? text("") : g_stock.quick);
+    g_used = to, g_server = s, g_new_status = g_new_quick = g_new_lists = true;
+    char quick[sizeof(s.status) + 20];  // What can be chosen for Quick Play, at the address where PC and Quest look for it.
+    snprintf(quick, sizeof(quick), "%s/mp_override.json", s.status);
+    BS_SET(config, f_api, ours() ? text(s.api) : g_stock.api), BS_SET(config, f_status_url, ours() ? text(s.status) : g_stock.status), BS_SET(config, f_quick_url, ours() ? text(quick) : g_stock.quick);
     BS_FIELD(int, config, f_most) = ours() ? s.most : g_stock.most, BS_FIELD(bool, config, f_force) = ours() ? true : g_stock.force;
     bs_log("server: %s", ours() ? s.api : "the game's own");
 }
@@ -379,13 +386,19 @@ static void *hk_level(void *self, void *id, BsMethod *method) {
 // ---- The song list in multiplayer: with the tab for custom songs, and with the pack of OrBeats when the room allows only some packs.
 struct mask { uint64_t part[4]; };
 static bool g_tab = true;  // As outside of multiplayer.
+static struct mask mask_of(void *pack) { return ((struct mask (*)(void *, BsMethod *))*(void *const *)m_mask_of)(pack, m_mask_of); }
+static bool custom_in(struct mask packs) {  // A room can be for the game's songs only. PC and Quest know it by this name.
+    const struct mask it = mask_of(text("custom_levelpack_CustomLevels"));
+    for (int i = 0; i < 4; i++) if ((packs.part[i] & it.part[i]) != it.part[i]) return false;
+    return true;
+}
 static void (*o_lists)(void *, struct mask, void *, int, bool, bool, BsMethod *);
 static void hk_lists(void *self, struct mask packs, void *pack, int category, bool hide, bool tab, BsMethod *method) {
     if (!g_inside) g_tab = tab;
-    else if (songs_on() && g_songs > 0) {
+    else if (songs_on() && g_songs > 0 && custom_in(packs)) {
         void *model = BS_FIELD(void *, self, f_list_model), *own = model ? BS_CODE(m_pack_of, void *, void *, void *)(model, text(g_song[0].level), m_pack_of) : NULL;
         if (own && BS_FIELD(void *, own, f_pack_id)) {
-            const struct mask more = ((struct mask (*)(void *, BsMethod *))*(void *const *)m_mask_of)(BS_FIELD(void *, own, f_pack_id), m_mask_of);
+            const struct mask more = mask_of(BS_FIELD(void *, own, f_pack_id));
             for (int i = 0; i < 4; i++) packs.part[i] |= more.part[i];
         }
         tab = tab || g_tab;
@@ -522,6 +535,25 @@ static void hk_leave(void *self, bool removed, bool disabling, BsMethod *method)
 static bool (*o_status_valid)(void *, BsMethod *), (*o_quick_valid)(void *, BsMethod *);
 static bool hk_status_valid(void *self, BsMethod *method) { return g_new_status ? g_new_status = false : o_status_valid(self, method); }
 static bool hk_quick_valid(void *self, BsMethod *method) { return g_new_quick ? g_new_quick = false : o_quick_valid(self, method); }
+// Quick Play brings together only players who chose the same. PC and Quest offer all difficulties at once, and begin with that.
+static void (*o_quick)(void *, void *, void *, BsMethod *), (*o_select)(void *, int, BsMethod *);
+static void hk_quick(void *self, void *given, void *settings, BsMethod *method) {
+    void *hard = BS_FIELD(void *, self, f_hard_list), *packs = BS_FIELD(void *, self, f_pack_list);
+    static int stock_all = -1;
+    if (hard && stock_all < 0) stock_all = BS_FIELD(bool, hard, f_hard_all);
+    if (hard) BS_FIELD(bool, hard, f_hard_all) = ours() || stock_all;
+    if (g_new_lists) {
+        if (hard && BS_FIELD(void *, hard, f_hard_data)) {  // It was shown for another server.
+            BS_FIELD(void *, hard, f_hard_data) = NULL;
+            BS_CODE(m_hard_end, void, void *)(hard, m_hard_end), BS_CODE(m_hard_start, void, void *)(hard, m_hard_start);
+        }
+        if (packs) BS_SET(packs, f_pack_given, given ? BS_FIELD(void *, given, f_quick_packs) : NULL), BS_FIELD(bool, packs, f_pack_ready) = false;
+        g_new_lists = false;
+    }
+    if (ours()) bs_log("Quick Play: the server %s which packs there are", given && BS_FIELD(void *, given, f_quick_packs) ? "says" : "does not say");
+    o_quick(self, given, settings, method);
+}
+static void hk_select(void *self, int difficulties, BsMethod *method) { o_select(self, ours() && BS_FIELD(bool, self, f_hard_all) ? 31 : difficulties, method); }  // 31: all of them.
 static void (*o_kind)(void *, int, BsMethod *);
 static void hk_kind(void *self, int kind, BsMethod *method) { o_kind(self, ours() ? 0 : kind, method); }  // 0: over servers, 1: over PSN
 static void (*o_trust)(void *, void *, void *, void *, BsMethod *);
@@ -546,6 +578,10 @@ static void hk_content(void *self, void *content, void *encoding, void *kind, Bs
     static char was[4000], now[4000 + sizeof(PLAYS_AS)];
     char *version, *end;
     if (ours() && g_inside && ascii(content, was, sizeof(was)) && strstr(was, "\"service_environment\"") && (version = strstr(was, "\"version\":\"")) && (end = strchr(version += 11, '"'))) {
+        // Quick Play finds only rooms with the very same choice, so the log says which one it was.
+        const char *chosen = strstr(was, "\"beatmap_level_selection_mask\""), *rules = strstr(was, "\"gameplay_server_configuration\"");
+        if (chosen) bs_log("songs: %.*s", (int)strcspn(chosen, "}"), chosen);
+        if (rules) bs_log("rules: %.*s", (int)strcspn(rules, "}"), rules);
         *end = 0, bs_log("asking the server for a room, as %s", version);
         if (strcmp(version, PLAYS_AS)) *version = 0, snprintf(now, sizeof(now), "%s" PLAYS_AS "\"%s", was, end + 1), content = text(now);
     }
@@ -609,6 +645,8 @@ static bool start(void) {
     // Without one of these a room still works.
     (void)bs_hook("System.Net.Http.StringContent", ".ctor", 3, ON(content)),
     (void)bs_hook("GameLiftConnectionManager", "HandleConnectToServerSuccess", 8, ON(found)),
+    (void)bs_hook(QUICK, "Setup", 2, ON(quick)),
+    (void)bs_hook("BeatmapDifficultyDropdown", "SelectCellWithBeatmapDifficultyMask", 1, ON(select)),
     (void)bs_hook("ConnectionFailedException", ".ctor", 1, ON(failed_1)),
     (void)bs_hook("ConnectionFailedException", ".ctor", 2, ON(failed_2)),
     (void)bs_hook(MODE, "PresentConnectionErrorDialog", 2, ON(dialog)),

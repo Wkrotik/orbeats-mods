@@ -135,6 +135,14 @@ static void dialog(void *self, int type, int reason) { assert(self && type == 1 
 #define CONTENT(s) CALL_(void, "System.Net.Http.StringContent", ".ctor", (void *, void *, void *, void *, BsMethod *), asked_online, game_string(s), NULL, NULL, NULL)
 #define SESSION(provider) CALL_(void *, SESSIONS, "GetGameLiftPlayerSessionInfo", (void *, void *, void *, struct songs_asked, struct room_asked, void *, void *, void *, void *), provider, NUMBER(1), NUMBER(2), \
     (struct songs_asked){ { 1, 2, 3, 4, 5 } }, (struct room_asked){ { 1, 2, 3, 4, 5, 6 } }, game_string("secret"), game_string(""), NUMBER(6), NUMBER(7))
+static int hard_calls, hard_chosen;
+static void hard_part(void *self) { assert(self && !AT(self, "BeatmapDifficultyDropdown", "_beatmapDifficultyData", void *)), hard_calls++; }
+static void hard_choose(void *self, int mask) { assert(self), hard_chosen = mask; }
+static void quick_setup(void *self, void *given, void *settings) {
+    assert(given && settings);
+    GAME("BeatmapDifficultyDropdown", "SelectCellWithBeatmapDifficultyMask", (void *, int, BsMethod *), AT(self, QUICK, "_beatmapDifficultyDropdown", void *), 4, ANYTHING);
+}
+#define QUICK_SETUP() GAME(QUICK, "Setup", (void *, void *, void *, BsMethod *), quick, given, rpc, ANYTHING)
 static bool stock_valid(void *self) { assert(self); return true; }
 static int kind_now, trusted, connected_ssl, notified;
 static void kind(void *self, int k) { assert(self), kind_now = k; }
@@ -145,7 +153,7 @@ static struct mask list_mask;
 static bool list_tab;
 static void lists(void *self, struct mask m, void *pack, int category, bool hide, bool tab) { assert(self && !pack && category == 3 && hide), list_mask = m, list_tab = tab; }
 static void *pack_of(void *model, void *id) { assert(model && !strncmp(game_text(id), LOCAL, 36)); void *p = game_new("BeatmapLevelPack"); AT(p, "BeatmapLevelPack", "packID", void *) = game_string("orbeats"); return p; }
-static struct mask mask_of(void *id) { assert(SAME(id, "orbeats")); return (struct mask){ { 0, 8, 0, 1 } }; }
+static struct mask game_mask(void *id) { const bool own = SAME(id, "orbeats"); assert(own || SAME(id, "custom_levelpack_CustomLevels")); return own ? (struct mask){ { 0, 8, 0, 1 } } : (struct mask){ { 1, 0, 0, 0 } }; }
 static void *no_bars(void *type) { return game_array(type, 0); }
 static void media(void *self) { assert(self); }
 static void info_new(void *self, int platform, void *id, void *name) { AT(self, "UserInfo", "platform", int) = platform, AT(self, "UserInfo", "platformUserId", void *) = id, AT(self, "UserInfo", "userName", void *) = name; }
@@ -242,10 +250,11 @@ int main(void) {
     DEF("MenuRpcManager", "SetIsEntitledToLevel", 2, cross_2), DEF("MenuRpcManager", "LevelLoadError", 1, cross_1), DEF("MenuRpcManager", "LevelLoadSuccess", 1, cross_1);
     DEF(REQUEST, ".ctor", 13, ask), DEF("MultiplayerStatusModel", "IsAvailabilityTaskValid", 0, stock_valid), DEF("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid", 0, stock_valid);
     DEF("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", 1, kind), DEF("ClientCertificateValidator", "ValidateCertificateChainInternal", 3, trust), DEF("MultiplayerPsPlusFeatureNotifier", "OnEnable", 0, notify);
-    DEF("IgnoranceCore.IgnoranceClient", "Start", 0, connect_now), DEF(LISTS, "Setup", 5, lists), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_of), DEF("SongPackMask", "op_Implicit", 1, mask_of);
+    DEF("IgnoranceCore.IgnoranceClient", "Start", 0, connect_now), DEF(LISTS, "Setup", 5, lists), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_of), DEF("SongPackMask", "op_Implicit", 1, game_mask);
     DEF("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, no_bars), DEF("StaticPreviewMediaData", ".ctor", 2, media), DEF("UserInfo", ".ctor", 3, info_new);
     DEF("UnityEngine.Application", "get_version", 0, own_version), DEF("System.Net.Http.StringContent", ".ctor", 3, content), DEF(SESSIONS, "GetGameLiftPlayerSessionInfo", 7, session_info);
     DEF("GameLiftConnectionManager", "HandleConnectToServerSuccess", 8, found), DEF("ConnectionFailedException", ".ctor", 1, failed_1), DEF("ConnectionFailedException", ".ctor", 2, failed_2), DEF(MODE, "PresentConnectionErrorDialog", 2, dialog);
+    DEF("BeatmapDifficultyDropdown", "Start", 0, hard_part), DEF("BeatmapDifficultyDropdown", "OnDestroy", 0, hard_part), DEF("BeatmapDifficultyDropdown", "SelectCellWithBeatmapDifficultyMask", 1, hard_choose), DEF(QUICK, "Setup", 2, quick_setup);
     assert(start());
 
     void *mode = game_new(MODE), *status = game_new("MultiplayerStatusModel"), *config = game_new("NetworkConfigSO"), *unified = game_new("unified"), *lift = game_new("lift"), *model = game_new("BeatmapLevelsModel");
@@ -272,6 +281,11 @@ int main(void) {
     where.now = STOCK, OPEN();
     assert(!strcmp(URL("_graphUrl"), "https://stock") && !PROVIDER && (void *)PLUS() == stock_task && (void *)TASK("PS4PlatformUserModel", "GetUserInfo", 1) == stock_task);
     ASK("2.04"), assert(!strcmp(asked_version, "2.04"));
+    void *quick = game_new("quick"), *given = game_new("given"), *hard = AT(quick, QUICK, "_beatmapDifficultyDropdown", void *) = game_new("hard"), *packs = AT(quick, QUICK, "_songPacksDropdown", void *) = game_new("packs");
+#define EACH(name, type) AT(hard, "BeatmapDifficultyDropdown", name, type)
+#define PACKS(name, type) AT(packs, "QuickPlaySongPacksDropdown", name, type)
+    EACH("_beatmapDifficultyData", void *) = quick, PACKS("_initialized", bool) = true;
+    QUICK_SETUP(), assert(!EACH("<includeAllDifficulties>k__BackingField", bool) && hard_chosen == 4 && !hard_calls && PACKS("_initialized", bool));
 #define QUESTION(version) "{\"version\":\"" version "\",\"service_environment\":1,\"user_id\":\"ab\"}"
     void *provider = game_new("provider"), *flag = AT(provider, SESSIONS, "_xPlatformAuthFeatureFlag", void *) = game_new("flag");
     AT(flag, "XPlatformAuthFeatureFlag", "<UseXPlatformAuth>k__BackingField", bool) = true;
@@ -285,7 +299,7 @@ int main(void) {
     // Another server: its addresses, a player without PSN, and new answers instead of the old ones.
     AT(user_model, "PS4PlatformUserModel", "_ps4PlatformManager", void *) = game_new("manager"), AT(AT(user_model, "PS4PlatformUserModel", "_ps4PlatformManager", void *), "PS4PlatformManager", "_userName", void *) = game_string("Kai");
     where.now = BEAT_TOGETHER, assert((void *)TASK("PS4PlatformUserModel", "GetUserInfo", 1) == stock_task), OPEN();
-    assert(!strcmp(URL("_graphUrl"), "http://master.beattogether.systems:8989")), assert(!strcmp(URL("_multiplayerStatusUrl"), "http://master.beattogether.systems/status")), assert(!*URL("_quickPlaySetupUrl"));
+    assert(!strcmp(URL("_graphUrl"), "http://master.beattogether.systems:8989")), assert(!strcmp(URL("_multiplayerStatusUrl"), "http://master.beattogether.systems/status")), assert(!strcmp(URL("_quickPlaySetupUrl"), "http://master.beattogether.systems/status/mp_override.json"));
     assert(AT(config, "NetworkConfigSO", "_maxPartySize", int) == 20 && AT(config, "NetworkConfigSO", "_forceGameLift", bool));
     assert(!VALID("MultiplayerStatusModel", "IsAvailabilityTaskValid") && VALID("MultiplayerStatusModel", "IsAvailabilityTaskValid") && !VALID("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid") && VALID("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid"));
     struct task *who = PROVIDER;
@@ -302,9 +316,16 @@ int main(void) {
     forgets = true, OPEN(), assert(provided_times == 1 && AT(mode, "HMUI.FlowCoordinator", "_providedMainViewController", void *) == AT(mode, MODE, "_joiningLobbyViewController", void *)), forgets = false;
     ASK("1.40.7_1"), assert(!strcmp(asked_version, "1.40.8"));  // The matchmaker would take it, but not the room.
     ASK("2.04"), assert(!strcmp(asked_version, "1.40.8"));
+    // Quick Play: every difficulty at once, and the packs of the server. The lists are made again only when the server is another one.
+    AT(given, "QuickPlaySetupData", "quickPlayAvailablePacksOverride", void *) = client;
+    QUICK_SETUP(), assert(EACH("<includeAllDifficulties>k__BackingField", bool) && hard_chosen == 31 && hard_calls == 2 && !PACKS("_initialized", bool) && PACKS("_quickPlaySongPacksOverride", void *) == client);
+    PACKS("_initialized", bool) = true, EACH("_beatmapDifficultyData", void *) = quick, QUICK_SETUP(), assert(hard_calls == 2 && PACKS("_initialized", bool));
     // The game may ask without the constructor. Then the version has to be right in what it reads and in what it sends.
     assert(!strcmp(VERSION(), "1.40.8") && SESSION(provider) == provider && !flag_seen);
-    CONTENT(QUESTION("2.04")), assert(!strcmp(content_now, QUESTION("1.40.8"))), CONTENT(QUESTION("1.40.8")), assert(!strcmp(content_now, QUESTION("1.40.8")));
+    CONTENT(QUESTION("2.04")), assert(!strcmp(content_now, QUESTION("1.40.8")) && !strstr(game_log, "songs: ")), CONTENT(QUESTION("1.40.8")), assert(!strcmp(content_now, QUESTION("1.40.8")));
+#define CHOICE "\"beatmap_level_selection_mask\":{\"difficulties\":31,\"song_packs\":\"/8\"},\"gameplay_server_configuration\":{\"invite_policy\":1},\"user_id\":\"secret-id\"}"
+    CONTENT("{\"version\":\"1.40.100_6626\",\"service_environment\":1," CHOICE), assert(!strcmp(content_now, "{\"version\":\"1.40.8\",\"service_environment\":1," CHOICE));
+    assert(strstr(game_log, "\"song_packs\":\"/8\"") && strstr(game_log, "\"invite_policy\":1") && strstr(game_log, "as 1.40.100_6626") && !strstr(game_log, "secret-id"));  // No player in the log.
     CONTENT("{\"version\":\"2.04\"}"), assert(!strcmp(content_now, "{\"version\":\"2.04\"}")), CONTENT("{\"service_environment\":1,\"version\":\"2"), assert(!strcmp(content_now, "{\"service_environment\":1,\"version\":\"2"));
     CALL_(void, "GameLiftConnectionManager", "HandleConnectToServerSuccess", (void *, void *, void *, int, void *, void *, void *, struct songs_asked, struct room_asked, void *), mode, NUMBER(1), game_string("127.0.0.1"), 30001, NUMBER(3), NUMBER(4),
           NUMBER(5), (struct songs_asked){ { 1, 2, 3, 4, 5 } }, (struct room_asked){ { 1, 2, 3, 4, 5, 6 } }, NUMBER(6)), assert(found_port == 30001 && strstr(game_log, "127.0.0.1:30001"));
@@ -315,6 +336,8 @@ int main(void) {
     GAME("IgnoranceCore.IgnoranceClient", "Start", (void *, BsMethod *), client, NULL), assert(!connected_ssl);
     GAME("MultiplayerPsPlusFeatureNotifier", "OnEnable", (void *, BsMethod *), mode, NULL), assert(!notified);
     LIST(false), assert(list_mask.part[0] == 1 && list_mask.part[1] == 8 && list_mask.part[3] == 1 && list_tab);
+    GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 2, 0, 0, 0 } }, NULL, 3, true, false, NULL);
+    assert(list_mask.part[0] == 2 && !list_mask.part[1] && !list_tab);  // A room for the game's own songs.
     LEAVE(true), LIST(false), assert(list_mask.part[1] == 0 && !list_tab), OPEN(), LIST(false), assert(list_mask.part[1] == 8 && !list_tab);  // The tab only where it is outside of multiplayer, too.
     LEAVE(true), LIST(true), OPEN(), LIST(false), assert(list_tab);
     assert(g_songs == 2);  // Not the damaged one.
@@ -388,5 +411,7 @@ int main(void) {
     GAME("IgnoranceCore.IgnoranceClient", "Start", (void *, BsMethod *), client, NULL), assert(connected_ssl == 1);
     static const char *const wrong[] = { "", "{", "{\"ApiUrl\":\"ftp://x\",\"StatusUri\":\"http://xyz\"}", "{\"ApiUrl\":\"http://a b\",\"StatusUri\":\"http://xyz\"}", "[1]" };
     for (int i = 0; i < 5; i++) { write_file(ORB_HOME "/beat-together.json", wrong[i], strlen(wrong[i])), LEAVE(true), OPEN(); assert(!strcmp(URL("_graphUrl"), "https://stock")); }
+    AT(given, "QuickPlaySetupData", "quickPlayAvailablePacksOverride", void *) = NULL;
+    QUICK_SETUP(), assert(!EACH("<includeAllDifficulties>k__BackingField", bool) && hard_chosen == 4 && hard_calls == 4 && !PACKS("_quickPlaySongPacksOverride", void *));  // The game's own server again.
     puts("rooms, names, song IDs, messages and damaged packets: all good");
 }
