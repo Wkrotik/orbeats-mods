@@ -5,7 +5,7 @@
 #include "bsm.h"
 #include <math.h>
 
-enum { FX_TRACK = 128, FX_ROWS = 32, FX_SPARKS = 256 };  // remembered frames, rows of a trail, sparks per effect
+enum { FX_TRACK = 128, FX_ROWS = 96, FX_SPARKS = 256 };  // remembered frames, rows of a trail, sparks per effect
 enum { FX_VERTS = FX_ROWS * BSM_FX_COLS > FX_SPARKS * 4 ? FX_ROWS * BSM_FX_COLS : FX_SPARKS * 4 };
 
 struct v3 { float x, y, z; };
@@ -24,6 +24,21 @@ static struct v3 m44_point(const struct m44 *a, struct v3 p) {
 }
 
 // ---------------------------------------------------------------- where the saber was
+
+// The time for the frames. The headset shows them evenly, but the moment at which this code runs differs from frame to frame, and a trail drawn with that
+// moment trembles. So a frame lasts as long as frames usually do, or a whole number of times that when some were missed.
+struct fx_clock { double real, now, step; };
+static double fx_time(struct fx_clock *c, double real) {
+    const double took = real - c->real;
+    c->real = real;
+    if (took <= 0 || took > 0.1 || fabs(real - c->now) > 0.1) { c->now = real; return real; }
+    if (c->step <= 0) c->step = took;
+    const double frames = fmax(1, floor(took / c->step + 0.4));
+    c->step += (took / frames - c->step) * 0.05;
+    c->now += frames * c->step;
+    c->now += (real - c->now) * 0.02;  // It must not drift away.
+    return c->now;
+}
 
 struct track { double t[FX_TRACK]; struct m44 m[FX_TRACK]; int newest, count; };
 
@@ -51,7 +66,7 @@ static struct v3 track_point(const struct track *k, float ago, struct v3 p) {
     float u = step > 0 ? (float)((k->t[b] - when) / step) : 0;
     u = u < 0 ? 0 : u > 1 ? 1 : u;
     struct v3 q[4] = { m44_point(&k->m[track_at(k, i - 1)], p), m44_point(&k->m[b], p), m44_point(&k->m[c], p), m44_point(&k->m[track_at(k, i + 2)], p) };
-    if (!i) q[0] = v3_add(q[1], v3_sub(q[1], q[2]), 1);  // nothing is known after the newest frame: go on straight
+    if (!i) q[0] = v3_add(q[3], v3_sub(q[1], q[2]), 3);  // nothing is known after the newest frame: it goes on turning as before
     float w[4] = { u * (u * (2 - u) - 1) / 2, (u * u * (3 * u - 5) + 2) / 2, u * (u * (4 - 3 * u) + 1) / 2, u * u * (u - 1) / 2 };
     struct v3 r = { 0, 0, 0 };
     for (int j = 0; j < 4; j++) r = v3_add(r, q[j], w[j]);

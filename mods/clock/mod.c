@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include <orbis/libkernel.h>
 #include "orbeats_screen.h"
+#include "orbeats_player.h"
 
 ORB_CHOICE(shows, "It shows", 0, "Time", "Time and how long you play", "How long you play")
 ORB_SWITCH(twelve, "12 hours, with AM and PM", false)
@@ -76,9 +77,9 @@ static void hk_menu(void *self, bool first, bool added, bool enabling, BsMethod 
 static bool g_playing;
 static void hk_input(void *self, BsMethod *method) { o_input(self, method); if (!g_playing) tick(&g_menu, false); }
 static void hk_score(void *self, BsMethod *method) { o_score(self, method), g_from[1] = BS_FIELD(void *, self, f_score), BS_KEEP(g_from), remove_screen(&g_song.screen); }
-static void hk_update(void *self, BsMethod *method) { o_update(self, method); if (orb_on(&in_song)) tick(&g_song, true); }
+static void hk_update(void *self, BsMethod *method) { o_update(self, method); if (orb_on(&in_song)) tick(&g_song, true), player_carry(g_song.screen.tr); }
 static void (*o_begin)(void *, BsMethod *), (*o_end)(void *, BsMethod *);
-static void hk_begin(void *self, BsMethod *method) { o_begin(self, method), g_playing = true; }
+static void hk_begin(void *self, BsMethod *method) { o_begin(self, method), player_song(), g_playing = true; }
 static void hk_end(void *self, BsMethod *method) { o_end(self, method), g_playing = false; }
 
 static bool start(void) {
@@ -88,6 +89,7 @@ static bool start(void) {
 #undef X
     if (!(*(void **)&rtc_now = system_function("sceRtcGetCurrentClockLocalTime"))) *(void **)&utc_now = system_function("sceKernelGettimeofday"), *(void **)&to_local = system_function("sceKernelConvertUtcToLocaltime");
     if (time_of_day() < 0) bs_log("the PS4 does not say what time it is");
+    if (!player_ready()) bs_log("the clock stays behind when a map moves the player");
     return ok && bs_hook("MainMenuViewController", "DidActivate", 3, (void *)hk_menu, (void **)&o_menu) && bs_hook("VRUIControls.VRInputModule", "Process", 0, (void *)hk_input, (void **)&o_input)
         && bs_hook("ScoreUIController", "Start", 0, (void *)hk_score, (void **)&o_score) && bs_hook("AudioTimeSyncController", "Update", 0, (void *)hk_update, (void **)&o_update)
         && bs_hook("AudioTimeSyncController", "Start", 0, (void *)hk_begin, (void **)&o_begin) && bs_hook("AudioTimeSyncController", "OnDestroy", 0, (void *)hk_end, (void **)&o_end);

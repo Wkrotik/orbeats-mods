@@ -73,7 +73,7 @@ UNKEPT = {
     "smoothed-controller": {"g_seen": "only compared"},
     "songcore": {"g_entry": "pictures that stay", "spare": "pictures that stay", "g_extra_mode": "hold()"},
     "unicode": {"g_font": "kept as g_asset"},
-    "tv-camera": {"g_self": "only compared", "g_song": "a handle of its own", "g_menu": "a handle of its own"},
+    "tv-camera": {"g_self": "only compared", "g_root": "only compared", "g_song": "a handle of its own", "g_menu": "a handle of its own"},
 }
 
 
@@ -124,6 +124,8 @@ def main():
                 code += (ROOT / "sdk/orbeats_screen.h").read_text()  # It includes the next one.
             if "orbeats_ui.h" in code:
                 code += (ROOT / "sdk/orbeats_ui.h").read_text()
+            if "orbeats_player.h" in code:
+                code += (ROOT / "sdk/orbeats_player.h").read_text()
             if path.name in MAP_MODS:
                 code += (ROOT / "map-mods/mod.h").read_text()
             for name, value in re.findall(r'^#define (\w+) ("[\w./<>`]+")$', code, re.M):

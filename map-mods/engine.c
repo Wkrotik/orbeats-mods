@@ -661,10 +661,11 @@ static bool is_class(void *obj, const char *name, Il2CppClass **cache) {
 static Il2CppClass *g_k_note, *g_k_obst;
 struct nx_entry;
 static void nx_linked(void *self, void *data, const struct nx_entry *e);  // quest_more.c
-static void fog_track_frame(void), mat_track_frame(void), tk_parts_frame(void), more_reset(void), base_level(void *setup), base_frame(void);
+static void fog_track_frame(void), mat_track_frame(void), tk_parts_frame(void), more_reset(void), player_root(void *origin), player_frame(const float *p, const float *r), base_level(void *setup), base_frame(void);
 static void mat_track_add(void *mat, uint16_t track, uint8_t shader, uint8_t kw);
 #include "customdata.c"
 #include "quest_more.c"
+#include "player.c"
 
 // ---- Reflections in the floor (Heck: MirroredObstacleNoodleTracker, MirroredNoteNoodleTracker)
 // The game copies only place and rotation of a wall or note to its reflection. As in the mod it also gets the size, and nothing is

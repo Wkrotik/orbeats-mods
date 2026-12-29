@@ -1,7 +1,7 @@
 {
   "name": "Chroma",
   "author": "Aeroluna, for the PS4 by Mateusz Dera",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Shows the own colours that maps give to notes, walls and lights. Maps that ask for it can be played without it, too.",
   "warning": "Experimental. Scenery can look different from PC, and a few maps can crash Beat Saber. Other maps are not affected.",
   "license": "GPL-3.0-only, with parts under MIT",

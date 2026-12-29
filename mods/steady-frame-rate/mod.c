@@ -5,6 +5,7 @@
 #include <orbis/libkernel.h>
 #include <stdlib.h>
 #include "orbeats_screen.h"
+#include "orbeats_player.h"
 
 ORB_CHOICE(lowest, "Lower the resolution when frames are late", 2, "Never", "Down to 90%", "Down to 80%", "Down to 70%", "Down to 60%")
 ORB_CHOICE(counter, "Frame rate in songs", 0, "Hidden", "Frames per second", "With late frames and resolution")
@@ -88,7 +89,7 @@ static void count(uint64_t now, bool late) {
 }
 
 static void (*o_begin)(void *, BsMethod *), (*o_end)(void *, BsMethod *), (*o_update)(void *, BsMethod *), (*o_score)(void *, BsMethod *);
-static void hk_begin(void *self, BsMethod *method) { o_begin(self, method), pace_reset(&g_pace), use(FULL), g_last = g_shown.since = 0, g_lows = 0, g_lowest = FULL; }
+static void hk_begin(void *self, BsMethod *method) { o_begin(self, method), player_song(), pace_reset(&g_pace), use(FULL), g_last = g_shown.since = 0, g_lows = 0, g_lowest = FULL; }
 static void hk_end(void *self, BsMethod *method) {
     o_end(self, method), use(FULL);  // The menu, and the next song, begin with the full one.
     if (g_lows) bs_log("the resolution went down %d times, to %d%% at the lowest%s", g_lows, g_lowest, g_pace.gave_up ? ". It did not help, so the rest of the song had the full one" : "");
@@ -105,12 +106,13 @@ static void hk_update(void *self, BsMethod *method) {  // Once per frame while a
     if (g_pace.percent < floor) g_pace.percent = floor, use(floor);  // Another choice in the pause menu.
     if (pace_frame(&g_pace, us, floor)) use(g_pace.percent);
     if (g_pace.percent < before) g_lows++, g_lowest = g_pace.percent < g_lowest ? g_pace.percent : g_lowest;
-    count(now, is_late(&g_pace, us));
+    count(now, is_late(&g_pace, us)), player_carry(g_shown.screen.tr);
 }
 static void hk_score(void *self, BsMethod *method) { o_score(self, method), g_shown.from = BS_FIELD(void *, self, f_score), BS_KEEP(g_shown.from), remove_screen(&g_shown.screen); }
 
 static bool start(void) {
     pace_reset(&g_pace);
+    if (bs_runtime_ready() && !player_ready()) bs_log("the display stays behind when a map moves the player");
     return bs_runtime_ready() && ui_ready() && screen_ready() && (m_scale = bs_method("UnityEngine.XR.XRSettings", "set_renderViewportScale", 1)) && (f_score = bs_field("ScoreUIController", "_scoreText")) >= 0
         && bs_hook("AudioTimeSyncController", "Start", 0, (void *)hk_begin, (void **)&o_begin) && bs_hook("AudioTimeSyncController", "OnDestroy", 0, (void *)hk_end, (void **)&o_end)
         && bs_hook("AudioTimeSyncController", "Update", 0, (void *)hk_update, (void **)&o_update) && bs_hook("ScoreUIController", "Start", 0, (void *)hk_score, (void **)&o_score);

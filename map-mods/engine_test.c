@@ -422,7 +422,7 @@ static void quest_light_event_test(void) {
 struct thing { const char *cls; char raw[0x200]; bool on; struct thing *parent, *transform; float pos[3], rot[4], scale[3]; };
 #define RAW(t) ((void *)(t))
 // The engine reads fields at offsets from the object, so an object is the raw memory and the rest is looked up.
-static struct thing things[200];
+static struct thing things[400];
 static int nthings;
 static _Alignas(16) char boxes[64][0x20];
 static struct { void *code; const char *name; } more_methods[64];
@@ -432,7 +432,7 @@ static float fog_transition, colour_seen[4];
 static void *fog_given;
 static struct thing *thing_of(const void *raw) { for (int i = 0; i < nthings; i++) if (things[i].raw == (const char *)raw) return &things[i]; return NULL; }
 static void *new_thing(const char *cls) {
-    assert(nthings < 200);
+    assert(nthings < 400);
     struct thing *t = &things[nthings++];
     memset(t, 0, sizeof *t);
     t->cls = cls, t->on = true, t->rot[3] = 1, t->scale[0] = t->scale[1] = t->scale[2] = 1;
@@ -477,7 +477,7 @@ static Il2CppObject *more_invoke(const MethodInfo *m, void *o, void **args, Il2C
         return NULL;
     }
     if (!strcmp(name, "FindObjectsOfTypeAll")) {
-        static _Alignas(16) struct { char head[0x18]; uint64_t n; void *at[200]; } all;
+        static _Alignas(16) struct { char head[0x18]; uint64_t n; void *at[400]; } all;
         all.n = 0;
         for (int i = 0; i < nthings; i++) if (!strcmp(things[i].cls, args[0])) all.at[all.n++] = things[i].raw;
         return (void *)&all;
@@ -509,7 +509,7 @@ static Il2CppObject *more_invoke(const MethodInfo *m, void *o, void **args, Il2C
     if (!strcmp(name, "get_localScale")) return box(t->scale, 12);
     if (!strcmp(name, "set_canBeCut")) return *(bool *)((char *)o + BOX_CAN_BE_CUT) = *(bool *)args[0], NULL;
     if (!strcmp(name, "GetComponentsInChildren")) {  // Every object stands alone here: its "children" are those that say it is their parent.
-        static _Alignas(16) struct { char head[0x18]; uint64_t n; void *at[200]; } of;
+        static _Alignas(16) struct { char head[0x18]; uint64_t n; void *at[400]; } of;
         of.n = 0;
         for (int i = 0; i < nthings; i++) if (things[i].parent == t && (!strcmp(args[0], "MonoBehaviour") || !strcmp(things[i].cls, args[0]))) of.at[of.n++] = things[i].raw;
         return (void *)&of;
@@ -953,6 +953,77 @@ static void test_player(void) {
     g_mv.real = NULL, tk_reset();
 }
 
+// Everything around the player on a map that carries the player 800 m away and turns them round.
+static char *fly_effect;
+static float fly_from[3], fly_to[3], fly_turn[4];
+static void game_fly(void *self, float duration, mv_vec3 to, an_q turn, bool shake, void *mi) {
+    (void)duration, (void)shake, (void)mi;
+    memcpy(&ME_F(self, FO_START), fly_from, 12), memcpy(&ME_F(self, FO_TARGET), &to, 12), memcpy(&ME_F(self, FO_ROTATION), &turn, 16);
+}
+static void fly(const char *cls, float x, float y, float z, float tx, float ty, float tz) {
+    fly_effect = new_thing(cls);
+    memcpy(fly_from, (float[]){ x, y, z }, 12), memcpy(fly_to, (float[]){ tx, ty, tz }, 12);
+    hk_Fly(fly_effect, .7f, (mv_vec3){ tx, ty, tz }, (an_q){ fly_turn[0], fly_turn[1], fly_turn[2], fly_turn[3] }, false, NULL);
+}
+static bool flies(float x, float y, float z, float tx, float ty, float tz) {
+    const float *a = &ME_F(fly_effect, FO_START), *b = &ME_F(fly_effect, FO_TARGET), want[6] = { x, y, z, tx, ty, tz };
+    bool ok = true;
+    for (int i = 0; i < 3; i++) ok &= fabsf(a[i] - want[i]) < 1e-3f && fabsf(b[i] - want[3 + i]) < 1e-3f;
+    if (!ok) printf("flies from %f %f %f to %f %f %f\n", a[0], a[1], a[2], b[0], b[1], b[2]), fflush(stdout);
+    return ok;
+}
+static struct thing *game_menu;  // What the pause menu hung under when the game showed it.
+static void game_pause(void *self, void *mi) { (void)mi; game_menu = thing_of(call0(*(void **)((char *)self + PC_MENU), "get_transform"))->parent; }
+static void test_carried(void) {
+    char *provider = new_thing("Provider"), *pt = new_thing("PlayerTransforms"), *origin = new_thing("Transform"), *above = new_thing("Transform"), *miss = new_thing("MissedNoteEffectSpawner");
+    char *pause = new_thing("PauseController"), *menu = new_thing("PauseMenuManager"), *box_ = new_thing("Transform"), *hud = new_thing("CoreGameHUDController"), *scenery = new_thing("Transform");
+    *(void **)(provider + MV_PLAYER) = pt, *(void **)(pt + NX_PT_ORIGIN) = origin, *(void **)(pause + PC_MENU) = menu, *(void **)(menu + PM_CONTAINER) = box_, ME_F(miss, FX_MISS_Z) = 2;
+    thing_of(origin)->parent = thing_of(above), g_mv.real = provider, o_Pause = game_pause, o_LevelGone = game_nothing, o_Fly = game_fly;
+    struct thing *menu_tr = thing_of(call0(menu, "get_transform")), *hud_tr = thing_of(call0(hud, "get_transform"));
+    menu_tr->parent = thing_of(above), hud_tr->parent = thing_of(scenery), hud_tr->pos[2] = 7;
+    fly_turn[3] = 1;
+    events("[{\"b\":1,\"t\":\"AssignPlayerToTrack\",\"d\":{\"track\":\"r\"}},{\"b\":2,\"t\":\"AnimateTrack\",\"d\":{\"track\":\"r\",\"localPosition\":[0,3,0]}},"
+           "{\"b\":3,\"t\":\"AnimateTrack\",\"d\":{\"track\":\"r\",\"localPosition\":[100,0,800]}},{\"b\":4,\"t\":\"AnimateTrack\",\"d\":{\"track\":\"r\",\"localRotation\":[0,180,0]}}]", false);
+    g_tk.nplayer = 1;
+    g_song_time = 0, tk_frame();
+    struct thing *root = thing_of(g_root.tr);
+    assert(root && root->parent == thing_of(above) && !root->pos[2]);
+    ME_I(pause, PC_STATE) = 0, hk_Pause(pause, NULL), assert(game_menu == thing_of(above));  // Not moved: the game's own way.
+    fly("FlyingSpriteEffect", .4f, 1, .8f, 1.2f, -.3f, 9), assert(flies(.4f, 1, .8f, 1.2f, -.3f, 9));
+    // A little higher: too near to tell by the distance alone.
+    g_song_time = 2, tk_frame(), assert(root->pos[1] == 3 && hud_tr->parent == thing_of(scenery));
+    fly("FlyingSpriteEffect", .4f, 4, .8f, 1.2f, -.3f, 9), assert(flies(.4f, 4, .8f, 1.2f, 2.7f, 9));
+    fly("FlyingSpriteEffect", -.6f, 4, 2, -1.2f, -.3f, 9), assert(flies(-.6f, 4, 2, -1.2f, 2.7f, 9));
+    char *score = (char *)find_class_any("FlyingScoreEffect");
+    fly(score, .4f, -.24f, 0, .4f, -.24f, 7.5f), assert(flies(.4f, 2.76f, 0, .4f, 2.76f, 7.5f));
+    // Far away: cut points are where the player is, the game's own numbers are not. The signs go to the side on which the player sees the note.
+    g_song_time = 3, tk_frame(), assert(hud_tr->parent == root && root->pos[2] == 800 && flies(100.4f, -.24f, 800, 100.4f, -.24f, 807.5f));  // And one that is flying comes along.
+    fly("FlyingSpriteEffect", 99.6f, 1, 800.8f, 1.2f, -.3f, 9), assert(flies(99.6f, 1, 800.8f, 98.8f, -.3f, 809));
+    fly("FlyingSpriteEffect", 100.6f, 1, 2, 1.2f, -.3f, 9), assert(flies(100.6f, 1, 802, 101.2f, -.3f, 809));
+    fly(score, 100.4f, -.24f, 0, 100.4f, -.24f, 7.5f), assert(flies(100.4f, -.24f, 800, 100.4f, -.24f, 807.5f));
+    fly(score, 0, 2, 5, 0, 2, 5), assert(flies(100, 2, 805, 100, 2, 805));  // A fixed place for all scores.
+    hk_Pause(pause, NULL), assert(game_menu == root && g_paused);
+    hk_Resumed(pause, NULL);
+    // Turned round: what is ahead is behind, in the world.
+    g_song_time = 4, tk_frame(), assert(near(fabsf(root->rot[1]), 1));
+    thing_of(box_)->rot[1] = 0, thing_of(box_)->rot[3] = 1, hk_Pause(pause, NULL), assert(near(thing_of(box_)->rot[3], 1));
+    fly("FlyingSpriteEffect", 99.6f, 1, 799.2f, -1.2f, -.3f, 9), assert(flies(99.6f, 1, 799.2f, 98.8f, -.3f, 791));
+    assert(near(fabsf(thing_of(fly_effect)->transform->rot[1]), 1));
+    // A map that turns its notes itself says where the front is.
+    fly_turn[1] = 1, fly_turn[3] = 0;
+    fly("FlyingSpriteEffect", 99.6f, 1, 799.2f, -1.2f, -.3f, -9), assert(flies(99.6f, 1, 799.2f, 98.8f, -.3f, 791));
+    fly_turn[1] = 0, fly_turn[3] = 1;
+    for (int i = 0; i < 3 * FLYING; i++) fly("FlyingSpriteEffect", 99.6f, 1, 799.2f, -1.2f, -.3f, 9), nthings--;
+    for (int i = 0; i <= FLY_FRAMES; i++) tk_frame();
+    for (int i = 0; i < FLYING; i++) assert(!g_fly[i].effect);
+    hk_LevelGone(pause, NULL), assert(!g_root.tr && handles_made == handles_freed);
+    // The map carries the display itself.
+    hud_tr->parent = thing_of(scenery), g_en_tracked[0].t = scenery, g_en_ntracked = 1, tk_reset();
+    g_en_tracked[0].track[0] = 0, g_song_time = 3, tk_frame(), assert(g_root.hud_done && hud_tr->parent == thing_of(scenery));
+    g_en_ntracked = 0, g_en_tracked[0].t = NULL, hk_LevelGone(pause, NULL);
+    o_Fly = NULL, g_mv.real = NULL, tk_reset();
+}
+
 static void test_more(void) {
     p_object_get_class = more_class, p_class_get_method_from_name = more_method, p_runtime_invoke = more_invoke, p_class_from_name = more_from_name;
     p_class_get_type = more_type, p_type_get_object = more_type_object, p_object_new = more_new, p_gchandle_new = more_handle, p_gchandle_free = more_free;
@@ -973,6 +1044,7 @@ static void test_more(void) {
     test_objects_in_flight();
     test_scenery();
     test_player();
+    test_carried();
     g_muted = muted, g_nx_noodle = g_nx_chroma = false, memset(&g_tr, 0, sizeof g_tr), m_FindObjectsOfTypeAll = NULL;
     memset(g_nx_tab, 0, NX_SLOTS * sizeof *g_nx_tab), g_nx_count = 0;
     g_tk.n = g_tk.nev = 0, tk_states();

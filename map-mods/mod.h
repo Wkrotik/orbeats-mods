@@ -43,6 +43,7 @@ static bool start(void) {
         g_level_end = orb->hook("PauseController", "OnDestroy", 0, (void *)hk_LevelGone, (void **)&o_LevelGone);
         if (!orb->hook("PauseController", "HandlePauseMenuManagerDidFinishResumeAnimation", 0, (void *)hk_Resumed, (void **)&o_Resumed) ||
             !orb->hook("PauseController", "Pause", 0, (void *)hk_Pause, (void **)&o_Pause)) orb_log("pause not seen: moved hands stay moved");
+        if (!orb->hook("FlyingObjectEffect", "InitAndPresent", 4, (void *)hk_Fly, (void **)&o_Fly)) orb_log("scores and miss signs stay behind when a map moves the player");
         mods_allow(MAP_MOD);
         orbeats_map_mods_v1.works = MAP_MOD;
         return true;

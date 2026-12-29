@@ -232,6 +232,17 @@ static struct cam_pose cam_follow(const struct cam_config *c, struct cam_pose *s
                               c->pivot ? quat_mul(smooth->rot, turn) : quat_mul(turn, smooth->rot), c->fov };
 }
 
+// The same pose as seen from `base`, and back. A map that carries the player away moves `base`.
+static void cam_into(const struct cam_pose *base, struct vec *pos, struct cam_quat *rot) {
+    const struct cam_quat back = { -base->rot.x, -base->rot.y, -base->rot.z, base->rot.w };
+    *pos = quat_turn(back, (struct vec){ pos->x - base->pos.x, pos->y - base->pos.y, pos->z - base->pos.z });
+    *rot = quat_mul(back, *rot);
+}
+static struct cam_pose cam_from(const struct cam_pose *base, struct cam_pose at) {
+    const struct vec p = quat_turn(base->rot, at.pos);
+    return (struct cam_pose){ { p.x + base->pos.x, p.y + base->pos.y, p.z + base->pos.z }, quat_mul(base->rot, at.rot), at.fov };
+}
+
 // Third person: a fixed place, or a movement script that starts from it or from the middle of the stage.
 static struct cam_pose cam_place(const struct cam_config *c, const struct cam_script *s, float t) {
     struct cam_pose at = { c->pos, quat_euler(c->rot), c->fov };

@@ -3,7 +3,18 @@
 This folder plays maps made for **Noodle Extensions**, **Chroma** and **Mapping Extensions**. It is experimental. Each of the three is a mod of its own in `mods/`, and each
 contains all of this code: the first one that starts runs it, and the others only tell it what is allowed as well.
 
-**Known problems on the PS4.** The scenery of many maps does not look as on PC. Somewhere Out There (`1e6ff`) crashed once and did not open its pause menu before. The cause is not known. Copied track rings stay where the map puts them and do not turn with the others.
+**Known problems on the PS4.** The scenery of many maps does not look as on PC. Somewhere Out There (`1e6ff`) crashed once; the cause is not known. Its pause menu opened far away from the player until 1.4.4. Copied track rings stay where the map puts them and do not turn with the others.
+
+## 1.4.4 — what is around the player
+
+For maps that carry the player away (`AssignPlayerToTrack`; Somewhere Out There goes 800 m):
+
+- **The pause menu** comes along, as in Noodle Extensions for PC (`PlayerTrack`, `PauseMenuUseLocal`). It opened where the game starts the player before, too far away to see.
+- **Scores, miss signs and bad cuts** appear in front of the player. The game places them with numbers that mean its own stage. On PC they stay behind.
+- **The score display** follows once the player is more than 10 m away from it, unless the map moves it or has put it away. On PC it stays behind too.
+- Other mods find where the player is by the object `NoodlePlayerTrackRoot`, the name that Camera2 looks for (`sdk/orbeats_player.h`): TV Camera, SongChartVisualizer, Clock, Steady Frame Rate, TrickSaber and Custom Models, whose characters stand on the floor of that place.
+
+Tested on the PC with stand-ins for the game; not seen on a PS4 yet.
 
 ## 1.4.3 — fading notes, reflections and moving scenery
 

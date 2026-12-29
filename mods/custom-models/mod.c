@@ -3,6 +3,7 @@
 // What a stage hides, and how sabers are coloured, follows the PC mods CustomPlatforms and CustomSabersLite.
 // SPDX-License-Identifier: GPL-3.0-only
 #include "orbeats_files.h"
+#include "orbeats_player.h"
 #include "names.h"
 #include "body.h"
 #include "motion.h"
@@ -543,23 +544,41 @@ static void character_make(const struct model *m) {
     bs_log("character is %s", m->name);
 }
 
-static struct bsm_pose pose_of(void *component) {
+static struct bsm_pose place_of(void *tr) {
     struct bsm_pose at;
-    void *tr = CALL(comp_tr, void *, (void *), component);
     CALL(tr_pos, void, (void *, struct v3 *), tr, (struct v3 *)at.p);
     CALL(tr_rot, void, (void *, float *), tr, at.q);
     return at;
 }
+static struct bsm_pose pose_of(void *component) { return place_of(CALL(comp_tr, void *, (void *), component)); }
 
 #include "avatar.h"
 
 // Finds the player in a song that has just started. A replay writes the recorded head there, so the character plays it too.
 static void character_scene(bool song) {
+    player_song();
     hold(&g_player, NULL);
     g_body_failed = false;
     g_avatar_tries = 0;
     void *all = song ? CALL(all_of_type, void *, (void *), type_of(k_player)) : NULL;
     for (int i = 0; i < array_len(all); i++) if (shown(ITEMS(void *, all)[i])) hold(&g_player, ITEMS(void *, all)[i]);
+}
+
+// The controllers of the menu. NULL, or its handle, for one that is only a template or none at all.
+static void *menu_handle(void *controller, int *right) {
+    void *handle = CALL(tr_find, void *, (void *, void *), CALL(comp_tr, void *, (void *), controller), il2cpp_string_new("MenuHandle"));
+    int scene = 0;
+    CALL(go_scene, void, (void *, int *), CALL(comp_go, void *, (void *), controller), &scene);
+    if (!handle || !scene) return NULL;  // without a scene it is only a template
+    *right = CALL(hand_node, int, (void *), controller) == 5;  // XRNode.RightHand
+    return handle;
+}
+static void menu_hands(void) {
+    void *all = CALL(all_of_type, void *, (void *), type_of(k_controller));
+    for (int i = 0, right; i < array_len(all); i++) {
+        void *one = ITEMS(void *, all)[i];
+        if (shown(one) && menu_handle(one, &right)) hold(&g_hands[0][right], one);
+    }
 }
 
 // Once per frame, after the hands have moved. `camera` is the headset.
@@ -571,6 +590,13 @@ static void character_draw(void *camera, bool song, double now) {
     avatar_arrives(own);
     if (g_body_failed || !strcmp(g_pick[CHARACTER].now, ORB_NO_CHARACTER)) return;
     void *left = g_hands[song][0].obj, *right = g_hands[song][1].obj;
+    if (!song && (!shown(left) || !shown(right))) {  // The first menu switches its controllers on after everything else.
+        static double asked;
+        if (now >= asked && now - asked < 0.5) return;
+        asked = now;
+        menu_hands();
+        left = g_hands[0][0].obj, right = g_hands[0][1].obj;
+    }
     if (!bs_alive(camera) || !shown(left) || !shown(right)) return;  // paused or loading: it stands still
     struct bsm_pose in[3] = { pose_of(camera), pose_of(left), pose_of(right) };
     struct v3 eye = v3_of(in[0].p);
@@ -578,6 +604,7 @@ static void character_draw(void *camera, bool song, double now) {
         memcpy(in[0].p, &BS_FIELD(float, g_player.obj, f_head_pos), 12);
         memcpy(in[0].q, &BS_FIELD(float, g_player.obj, f_head_rot), 16);
     }
+    const struct v3 head = v3_of(in[0].p);
     if (own) {
         if (!avatar_draw(in)) return;
     } else {
@@ -585,12 +612,17 @@ static void character_draw(void *camera, bool song, double now) {
         if (!m) { g_body_failed = true; return; }
         if (!shown(g_body.obj)) { character_remove(); character_make(m); }  // it goes away with the scene it was made in
         struct body_bone bone[BSM_BONES];
+        void *root = song ? player_root() : NULL;  // Its floor is where a map has carried the player, not the floor of the world.
+        struct bsm_pose base = root ? place_of(root) : (struct bsm_pose){ .q = { 0, 0, 0, 1 } };
+        const struct quat4 turn = q_unit((struct quat4){ base.q[0], base.q[1], base.q[2], base.q[3] });
+        for (int i = 0; root && i < 3; i++) body_into(v3_of(base.p), turn, &in[i]);
         float size = body_solve(&m->b.body, &g_body_state, in, dt, bone);
         CALL(tr_scale, void, (void *, const struct v3 *), g_body.obj, &(struct v3){ size, size, size });
+        for (int i = 0; root && i < BSM_BONES; i++) bone[i].p = v3_add(v3_of(base.p), q_turn(turn, bone[i].p), 1), bone[i].q = q_mul(turn, bone[i].q);
         for (int i = 0; i < BSM_BONES; i++) CALL(tr_place, void, (void *, const struct v3 *, const struct quat4 *), g_bone[i].obj, &bone[i].p, &bone[i].q);
     }
     // Seen from outside, as in a third person replay, the headset has to show the face too.
-    bool outside = v3_len(v3_sub(eye, v3_of(in[0].p))) > 0.4f;
+    bool outside = v3_len(v3_sub(eye, head)) > 0.4f;
     int mask = CALL(cam_mask, int, (void *), camera), want = outside ? mask | 1 << LAYER_OUTSIDE : mask & ~(1 << LAYER_OUTSIDE);
     if (mask != want) CALL(cam_set_mask, void, (void *, int), camera, want);
 }
@@ -716,7 +748,8 @@ static void sabers_draw(void) {
     struct v3 eye = { 0, 1.7f, 0 };
     void *camera = CALL_STATIC(cam_main, void *);
     if (bs_alive(camera)) CALL(tr_pos, void, (void *, struct v3 *), CALL(comp_tr, void *, (void *), camera), &eye);
-    double now = sceKernelGetProcessTime() / 1e6;
+    static struct fx_clock clock;
+    double now = fx_time(&clock, sceKernelGetProcessTime() / 1e6);
     for (int i = 0; i < 8; i++) {
         struct live *l = &g_live[i];
         if (!l->root.obj) continue;
@@ -760,11 +793,9 @@ static void menu_sabers(void) {
     int count = 0;
     for (int i = 0; i < array_len(all); i++) {
         void *one = ITEMS(void *, all)[i], *tr = CALL(comp_tr, void *, (void *), one);
-        void *handle = CALL(tr_find, void *, (void *, void *), tr, il2cpp_string_new("MenuHandle"));
-        int scene = 0;
-        CALL(go_scene, void, (void *, int *), CALL(comp_go, void *, (void *), one), &scene);
-        if (!handle || !scene) continue;  // without a scene it is only a template
-        int right = CALL(hand_node, int, (void *), one) == 5;  // XRNode.RightHand
+        int right;
+        void *handle = menu_handle(one, &right);
+        if (!handle) continue;
         if (shown(one)) hold(&g_hands[0][right], one);
         if (CALL(tr_find, void *, (void *, void *), tr, il2cpp_string_new("CustomModel"))) continue;
         void *go = CALL(comp_go, void *, (void *), handle);
@@ -990,6 +1021,7 @@ static bool start(void) {
 #undef X
     if (!ok) return false;
     avatar_ready();
+    if (!player_ready()) bs_log("the character stays behind when a map moves the player");
     bs_options_load(CHOICE_BODY, &g_pick[CHARACTER], &g_seen);
     bs_options_load(CHOICE_NOTES, &g_pick[NOTES], &g_tone);
     for (int i = 1; i < TONES; i++) if (!strcmp(g_tone.now, tones[i])) tone = i;

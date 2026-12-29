@@ -4562,9 +4562,10 @@ static void tk_frame(void) {
     mat_track_frame();
     if (!g_tk.nev || !g_tk.st || !g_tk.nplayer || !g_tr.ready || !g_mv.real || !fx_mine()) return;
     tk_advance();
-    if (!g_tk.player && !g_tk.part[TK_HEAD] && !g_tk.part[TK_LEFT] && !g_tk.part[TK_RIGHT]) return;
     void *pt = *(void **)((char *)g_mv.real + MV_PLAYER), *origin = pt ? *(void **)((char *)pt + NX_PT_ORIGIN) : NULL;
     if (!origin) return;
+    player_root(origin);
+    if (!g_tk.player && !g_tk.part[TK_HEAD] && !g_tk.part[TK_LEFT] && !g_tk.part[TK_RIGHT]) return;
     if (origin != g_tk.origin) {
         an_v3 b = g_tr.get_pos(origin, g_tr.m_get_pos);
         g_tk.origin = origin; g_tk.obase[0] = b.x; g_tk.obase[1] = b.y; g_tk.obase[2] = b.z;
@@ -4601,6 +4602,7 @@ static void tk_frame(void) {
     g_tr.set_pos(origin, (an_v3){ at[0] + p[0], at[1] + p[1], at[2] + p[2] }, g_tr.m_set_pos);
     g_tr.set_rot(origin, (an_q){ turned[0], turned[1], turned[2], turned[3] }, g_tr.m_set_rot);
     memcpy(g_tk.mp, p, 12); memcpy(g_tk.mr, r, 16); g_tk.moved = true;
+    player_frame(p, r);
     tk_parts_frame();
 }
 // The game places notes relative to the head ("pseudo local" values of PlayerTransforms). With the player on a track

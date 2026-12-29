@@ -4,6 +4,7 @@
 #include <math.h>
 #include <stdlib.h>
 #include "orbeats_screen.h"
+#include "orbeats_player.h"
 
 ORB_SWITCH(warning, "Say when the hardest part comes", true)
 ORB_SWITCH(background, "Dark background", false)
@@ -158,6 +159,7 @@ static void hk_install(void *self, BsMethod *method) {  // A new song.
     o_install(self, method);
     void *data = BS_FIELD(void *, self, f_data), *mode = data ? BS_FIELD(void *, data, f_key) : NULL;
     remove_screen(&g_screen), remove_screen(&g_sign);
+    player_song();
     g_ready = data, g_built = false, g_now = g_waited = 0, g_said = -1, g_text = g_cursor = NULL, g_turns = mode && BS_FIELD(bool, mode, f_turns);
     if (data) find_notes(BS_FIELD(void *, data, f_map));
 }
@@ -166,7 +168,7 @@ static void hk_update(void *self, BsMethod *method) {
     o_update(self, method);
     if (!g_ready) return;
     if (!g_built && (bs_alive(g_text) || ++g_waited > 60)) build(self);
-    if (g_built && bs_alive(g_screen.go)) follow(BS_FIELD(float, self, f_song_time));
+    if (g_built && bs_alive(g_screen.go)) player_carry(g_screen.tr), player_carry(g_sign.tr), follow(BS_FIELD(float, self, f_song_time));
 }
 
 static bool start(void) {
@@ -177,6 +179,7 @@ static bool start(void) {
 #define X(id, cls, name, argc) ok = ok && (m_##id = bs_method(cls, name, argc));
     METHODS(X)
 #undef X
+    if (!player_ready()) bs_log("the chart stays behind when a map moves the player");
     return ok && bs_hook("GameplayCoreInstaller", "InstallBindings", 0, (void *)hk_install, (void **)&o_install) && bs_hook("ScoreUIController", "Start", 0, (void *)hk_score, (void **)&o_score)
         && bs_hook(CLOCK, "Update", 0, (void *)hk_update, (void **)&o_update);
 }

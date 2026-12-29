@@ -80,6 +80,12 @@ int main(void) {
     memset(&c, 0, sizeof(c)); c.pos.x = 10; c.rot.y = 90;
     VEC(cam_place(&c, &s, 2).pos, 10, 1, -4);
 
+    // A map has moved the player 800 m to the right and turned them round: the camera sees them as before.
+    const struct cam_pose away = { { 800, 2, 0 }, quat_euler((struct vec){ 0, 180, 0 }), 0 };
+    p = cam_from(&away, (struct cam_pose){ { 2, 1.5f, -3 }, quat_euler((struct vec){ 0, -30, 0 }), 60 });
+    VEC(p.pos, 798, 3.5f, 3); VEC(euler_of(p.rot), 0, 150, 0); NEAR(p.fov, 60);
+    cam_into(&away, &p.pos, &p.rot); VEC(p.pos, 2, 1.5f, -3); VEC(euler_of(p.rot), 0, -30, 0);
+
     assert(!SCRIPT("{\"ActiveInPauseMenu\":\"true\",\"Movements\":[{\"StartPos\":{\"x\":\"1.5\",\"y\":0,\"z\":0,\"FOV\":80},\"StartRot\":{},"
                    "\"EndPos\":{\"x\":3.5,\"y\":0,\"z\":0},\"EndRot\":{},\"Duration\":4,\"Delay\":1,\"EaseTransition\":false}]}"));
     assert(!s.sync && s.count == 2 && s.length == 5);

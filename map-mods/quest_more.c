@@ -168,6 +168,7 @@ static void mat_track_frame(void) {
 // player's origin stood, because the game writes positions that are relative to that (the room settings).
 static struct { void *holder, *room; uint32_t handle[2]; bool tried; } g_part[TK_TARGETS];
 static bool g_paused;
+static void player_pause(void *controller), player_paused(void *controller), player_reset(void);
 static void parts_reset(void) {
     for (int i = 0; i < TK_TARGETS; i++) for (int k = 0; k < 2; k++) if (g_part[i].handle[k]) p_gchandle_free(g_part[i].handle[k]);
     memset(g_part, 0, sizeof(g_part));
@@ -215,8 +216,10 @@ static void tk_parts_frame(void) {  // After the origin was moved.
 }
 static void (*o_Pause)(void *self, void *mi);
 static void hk_Pause(void *self, void *mi) {
+    if (self) player_pause(self);
     o_Pause(self, mi);
     if (!self || ME_I(self, PC_STATE) != 0) return;  // 0: paused. The game may refuse.
+    player_paused(self);
     g_paused = true;
     if (g_tr.ready) for (int i = TK_HEAD; i < TK_TARGETS; i++) if (g_part[i].holder) part_place(i, true);
 }
@@ -293,6 +296,7 @@ static void more_reset(void) {  // A level starts, or it is over.
     fog_restore();
     mat_track_reset();
     parts_reset();
+    player_reset();
     base_reset();
     g_nlinks = 0, g_paused = g_no_debris = false;
 }

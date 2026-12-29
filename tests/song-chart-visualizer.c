@@ -13,6 +13,21 @@ static void note(int i, float time, int kind) {
     void *item = game_new(kind == 9 ? "LightEvent" : "NoteData");
     ORB_FIELD(float, item, f_time) = time, ORB_FIELD(int, item, f_kind) = kind, nodes[i] = (struct node){ .list = &list, .next = &nodes[i + 1], .item = item };
 }
+// A map that moves the player: the mods for maps have made the object.
+static void *root, *hung[2];
+static void *find(void *name) { return !strcmp(game_text(name), "NoodlePlayerTrackRoot") ? root : NULL; }
+static void *itself(void *o) { return o; }
+static void hang(void *tr, void *under, bool stays) { assert(under == root && !stays), hung[tr == g_sign.tr] = tr; }
+static void *parent_of(void *tr) { return hung[tr == g_sign.tr] == tr ? root : NULL; }
+static void carried(void *clock) {
+    DEF("UnityEngine.GameObject", "Find", 1, find), DEF("UnityEngine.Transform", "get_parent", 0, parent_of);
+    void *old_hang = game_method("UnityEngine.Transform", "SetParent", 2)->code, *old_transform = game_method("UnityEngine.GameObject", "get_transform", 0)->code;
+    AT(clock, CLOCK, "_songTime", float) = 7;
+    player_song(), GAME(CLOCK, "Update", (void *, void *), clock, NULL), assert(!hung[0]);  // Not such a map. Asked again half a second later.
+    root = game_new("root"), DEF("UnityEngine.Transform", "SetParent", 2, hang), DEF("UnityEngine.GameObject", "get_transform", 0, itself);
+    player_song(), GAME(CLOCK, "Update", (void *, void *), clock, NULL), assert(hung[0] == g_screen.tr && hung[1] == g_sign.tr);
+    DEF("UnityEngine.Transform", "SetParent", 2, old_hang), DEF("UnityEngine.GameObject", "get_transform", 0, old_transform), root = NULL, player_song();
+}
 int main(void) {
     orb = &game_api, game_menus();
     DEF("BeatmapData", "get_allBeatmapDataItems", 0, items), DEF(CLOCK, "get_songLength", 0, length_of), DEF("TMPro.TMP_Text", "set_text", 1, set_text);
@@ -34,6 +49,7 @@ int main(void) {
     for (int i = 0; i < g_parts; i++) { const struct vec2 d = dot_of(i); assert(d.x > 0 && d.x < WIDE && d.y > 0 && d.y < HIGH && g_pixels[(int)d.y * WIDE + (int)d.x] >> 24 > 200); }
     const float left = MENU(g_cursor).x;
     AT_TIME(5), assert(MENU(g_cursor).x > left && !MENU(g_sign.go).on);
+    carried(clock), AT_TIME(5);
     const float x = MENU(g_cursor).x;
     AT_TIME(5.01f), assert(MENU(g_cursor).x == x);  // Not moved for so little.
     AT_TIME(61), assert(g_now == 3 && MENU(g_sign.go).on && strstr(said, "comes in <color=#FFA500>1.5<"));

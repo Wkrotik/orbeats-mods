@@ -31,6 +31,11 @@ static struct v3 q_turn(struct quat4 q, struct v3 v) {
     struct v3 u = { q.x, q.y, q.z }, t = v3_cross(u, v);
     return v3_add(v3_add(v, t, 2 * q.w), v3_cross(u, t), 2);
 }
+static void body_into(struct v3 base, struct quat4 turn, struct bsm_pose *at) {  // As seen from another place.
+    const struct v3 p = q_turn(q_back(turn), v3_sub(v3_of(at->p), base));
+    const struct quat4 q = q_mul(q_back(turn), (struct quat4){ at->q[0], at->q[1], at->q[2], at->q[3] });
+    memcpy(at->p, &p, 12), memcpy(at->q, &q, 16);
+}
 static struct quat4 q_mix(struct quat4 a, struct quat4 b, float t) {
     float s = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -t : t;
     return q_unit((struct quat4){ a.x * (1 - t) + b.x * s, a.y * (1 - t) + b.y * s, a.z * (1 - t) + b.z * s, a.w * (1 - t) + b.w * s });

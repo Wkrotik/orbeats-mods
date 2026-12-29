@@ -1,7 +1,7 @@
 {
   "name": "Mapping Extensions",
   "author": "Kyle1413, for the PS4 by Mateusz Dera",
-  "version": "1.4.3",
+  "version": "1.4.4",
   "description": "Plays maps with notes and walls outside the usual lanes, and in between them. Experimental.",
   "warning": "Experimental. Maps can look different from PC, and a few can crash Beat Saber. Other maps are not affected.",
   "license": "GPL-3.0-only, with parts under MIT",

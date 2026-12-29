@@ -63,8 +63,9 @@ static void set(void *obj, struct vec3 *p, struct quat *q, BsMethod *m) {
     writes++;
 }
 static void update(void *obj, BsMethod *m) { (void)obj, (void)m; updates++; }
-static void world_p(void *obj, struct vec3 *p, BsMethod *m) { (void)m; struct object *o = obj; *p = join(o->parent->pose, o->pose).p; }
-static void world_q(void *obj, struct quat *q, BsMethod *m) { (void)m; struct object *o = obj; *q = join(o->parent->pose, o->pose).q; }
+static struct pose whole(struct object *o) { return o->parent ? join(o->parent->pose, o->pose) : o->pose; }
+static void world_p(void *obj, struct vec3 *p, BsMethod *m) { (void)m; *p = whole(obj).p; }
+static void world_q(void *obj, struct quat *q, BsMethod *m) { (void)m; *q = whole(obj).q; }
 static int newest(int i) { return (blade_moves[i].next + 2) % 3; }
 static void late(void *obj, BsMethod *m) {
     (void)m;
@@ -94,6 +95,68 @@ static void check_trail(int i, struct pose rest, bool turned) {
     assert(!memcmp(before, blade_data[i].at, sizeof(before)));
 }
 static struct object make(int id) { return (struct object){ .alive = &manager, .id = id }; }
+static void swing(float x, float z) { root[1].pose.p.x += x * dt, root[1].pose.p.z += z * dt; }
+static float apart(struct vec3 a, struct vec3 b) { return sqrtf((a.x-b.x)*(a.x-b.x) + (a.y-b.y)*(a.y-b.y) + (a.z-b.z)*(a.z-b.z)); }
+// The right hand moves forwards with 2 m/s, lets go, stops, and calls the saber back while it moves on.
+static void fly(struct pose rest) {
+    dt = 1 / 90.f;
+    const struct pose start = root[1].pose;
+    pressure[1] = 0;
+    for (int i = 0; i < 8; i++) swing(0, 2), tick();
+    assert(same(model[1].pose, rest));
+    pressure[1] = 1, swing(0, 2), tick();
+    struct vec3 from = whole(&model[1]).p;
+    assert(hands[1].trail && hands[1].leg == OUT && fabsf(hands[1].speed.z - 6) < .01f && fabsf(hands[1].rate) >= .5f);
+    for (int i = 0; i < 45; i++) tick();
+    struct pose out = whole(&model[1]);
+    assert(fabsf(out.p.z - from.z - 3) < .02f && fabsf(out.p.x - from.x) < .01f && !same_rotation(out.q, whole(&root[1]).q));  // Half a second with 6 m/s.
+    check_trail(1, rest, true);
+    // The hand turns away: a thrown saber does not care.
+    const struct quat q = root[1].pose.q;
+    root[1].pose.q = (struct quat){ 0, 0, 0, 1 }, tick();
+    assert(fabsf(whole(&model[1]).p.z - out.p.z - 6 * dt) < .001f && fabsf(whole(&model[1]).p.x - out.p.x) < .001f);
+    struct vec3 last = whole(&model[1]).p;
+    root[1].pose.q = q, pressure[1] = 0;
+    float before = apart(last, join(root[1].pose, rest).p) + .02f, most = 0;
+    int frames = 0;
+    while (hands[1].trail) {
+        swing(1, 0), tick();
+        const struct vec3 at = whole(&model[1]).p;
+        const float left = apart(at, join(root[1].pose, rest).p);
+        assert(left < before + .001f && ++frames < 90);
+        most = fmaxf(most, apart(at, last)), before = left, last = at;
+    }
+    assert(frames > 10 && most < .5f && same(model[1].pose, rest));  // Never a jump, and it ends in the hand.
+    // Let go of at once: straight back.
+    pressure[1] = 1, tick(), pressure[1] = 0;
+    for (int i = 0; i < 12; i++) tick();
+    assert(!hands[1].trail && same(model[1].pose, rest));
+    root[1].pose = start, dt = .025f, tick(), tick();
+}
+// The same throw on a map that carries the player: the saber is seen from the player as without it.
+static struct object carrier;
+static void carried(struct pose rest) {
+    struct vec3 seen[2];
+    dt = 1 / 90.f;
+    const struct pose start = root[1].pose;
+    for (int turn = 0; turn < 2; turn++) {
+        root[1].pose = start, pressure[1] = 0;
+        orb_player.root = turn ? &carrier : NULL;
+        carrier.pose = (struct pose){ .q = { 0, 0, 0, 1 } };
+        for (int i = 0; i < 40; i++) {
+            pressure[1] = i > 8;
+            if (i <= 8) swing(0, 2);
+            if (turn && i) carrier.pose.p.x += 5, root[1].pose.p.x += 5;
+            tick();
+        }
+        seen[turn] = whole(&model[1]).p, seen[turn].x -= carrier.pose.p.x;
+        pressure[1] = 0;
+        for (int i = 0; i < 90 && hands[1].trail; i++) tick();
+        assert(!hands[1].trail && same(model[1].pose, rest));
+    }
+    assert(apart(seen[0], seen[1]) < .002f);
+    orb_player.root = NULL, orb_player.left = 0, g_player.p.x = 0, root[1].pose = start, dt = .025f, tick(), tick();
+}
 int main(void) {
 #define BIND(name, fn) static void *code_##name = (void *)fn; m_##name = &code_##name
     BIND(frame, get_frame); BIND(delta, get_delta); BIND(id, get_id); BIND(trigger, trigger);
@@ -114,7 +177,7 @@ int main(void) {
     o_sabers = o_input = update, o_late = late, o_disable = disable;
     k_model = model, k_saber = root;
     il2cpp_class_get_type = il2cpp_type_get_object = identity;
-    helper = make(1), manager = make(2);
+    helper = make(1), manager = make(2), carrier = make(20);
     helper.devices = &helper, helper.focus = helper.vr = true;
     manager.left = &root[0], manager.right = &root[1];
     const float r = sqrtf(.5f);
@@ -157,12 +220,7 @@ int main(void) {
     assert(!hands[0].trail && same(model[0].pose, rest));
     analog.now = left_spin.now = right_spin.now = pull.now = 0;
     pressure[0] = 0, pressure[1] = 1, trick.now = THROW;
-    for (int i = 0; i < 25; i++) tick();
-    assert(fabsf(model[1].pose.p.x - .55f) < 1e-5f && fabsf(model[1].pose.p.z - rest.p.z) < 1e-5f);
-    pressure[1] = 0, tick();
-    assert(model[1].pose.p.x > rest.p.x && model[1].pose.p.x < .55f);
-    for (int i = 0; i < 10; i++) tick();
-    assert(same(model[1].pose, rest) && !hands[1].trail);
+    fly(rest), carried(rest);
     pressure[0] = 1, tick(), helper.focus = false, tick();
     assert(same(model[0].pose, rest));
     helper.focus = true, tick(), trick.now = OFF, tick();

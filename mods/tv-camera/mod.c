@@ -6,6 +6,7 @@
 static void loaded(void);
 #define ORB_LOADED() loaded()
 #include "orbeats_files.h"
+#include "orbeats_player.h"
 #include "camera.h"
 
 #define FOLDER ORB_HOME "/camera"
@@ -20,6 +21,8 @@ enum { MENU, SONG };
     X(enable, "UnityEngine.Behaviour", "set_enabled", 1) \
     X(transform, "UnityEngine.Component", "get_transform", 0) \
     X(place, "UnityEngine.Transform", "SetPositionAndRotation", 2) \
+    X(tr_pos, "UnityEngine.Transform", "get_position", 0) \
+    X(tr_rot, "UnityEngine.Transform", "get_rotation", 0) \
     X(head_pos, "MainCamera", "get_position", 0) \
     X(head_rot, "MainCamera", "get_rotation", 0) \
     X(init, "SmoothCamera", "Init", 6) \
@@ -47,6 +50,7 @@ static struct bs_pick g_pick[2] = {  // the camera file for each; none: the TV s
     { .folder = FOLDER, .ending = ".json", .none = ORB_HEADSET }, { .folder = FOLDER, .ending = ".json", .none = ORB_HEADSET },
 };
 static void *g_self, *g_song;       // the camera of the last frame; the clock of the last song started
+static void *g_root;                // what the last frame was relative to; only compared
 static int g_scene;
 static float g_time;
 static struct cam_pose g_smooth;
@@ -222,7 +226,10 @@ static void hk_late(void *self, const BsMethod *method) {
     const struct cam_config *c = &g_config[g_scene];
     if (fresh) tv(true, c->fps);
     float dt = ((float (*)(const BsMethod *))*(void *const *)m_delta)(m_delta);
-    struct cam_pose at;
+    // Some maps carry the player away. The camera goes along, as Camera2 does with its MoveWithMap.
+    void *root = g_scene == SONG ? player_root() : NULL;
+    struct cam_pose base = { { 0, 0, 0 }, { 0, 0, 0, 1 }, 0 }, at;
+    if (root) base.pos = BS_CODE(m_tr_pos, struct vec, void *)(root, m_tr_pos), base.rot = BS_CODE(m_tr_rot, struct cam_quat, void *)(root, m_tr_rot);
     if (c->third) {
         const struct cam_script *s = g_has_script[g_scene] ? &g_script[g_scene] : NULL;
         g_time += dt;
@@ -231,8 +238,12 @@ static void hk_late(void *self, const BsMethod *method) {
     } else {
         struct vec pos = BS_CODE(m_head_pos, struct vec, void *)(main, m_head_pos);
         struct cam_quat rot = BS_CODE(m_head_rot, struct cam_quat, void *)(main, m_head_rot);
+        if (root) cam_into(&base, &pos, &rot);  // Smooth is what the player does, not how the map moves them.
+        if (root && root != g_root) cam_into(&base, &g_smooth.pos, &g_smooth.rot);
+        g_root = root;
         at = cam_follow(c, &g_smooth, pos, rot, dt, fresh);
     }
+    if (root) at = cam_from(&base, at);
     void *transform = BS_CODE(m_transform, void *, void *)(self, m_transform);
     BS_CODE(m_place, void, void *, struct vec, struct cam_quat)(transform, at.pos, at.rot, m_place);
     BS_CODE(m_fov, void, void *, float)(camera, at.fov, m_fov);
@@ -243,6 +254,7 @@ static void hk_song(void *self, float offset, const BsMethod *method) {
     if (handle) il2cpp_gchandle_free(handle);
     handle = il2cpp_gchandle_new(self, false);
     g_song = self;
+    player_song();
     o_song(self, offset, method);
 }
 
@@ -259,6 +271,7 @@ static bool start(void) {
     FIELDS(X)
 #undef X
     if (!ok) return false;
+    if (!player_ready()) bs_log("the camera stays behind when a map moves the player");
     if (bs_folder(FOLDER)) {  // first time: files to start from
         bs_folder(FOLDER "/MovementScripts");
         bs_write_text(FOLDER "/" ORB_FIRST_PERSON ".json", cam_default);
