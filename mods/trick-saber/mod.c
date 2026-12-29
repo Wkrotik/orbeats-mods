@@ -1,4 +1,4 @@
-// TrickSaber: animate the model, never the hand, saber, blade markers or movement data.
+// TrickSaber: animate the model and its trail, never the hand, saber, blade markers or what a cut is judged by.
 // SPDX-License-Identifier: GPL-3.0-only
 #include <math.h>
 #include "orbeats_helpers.h"
@@ -31,6 +31,8 @@ static float rate(int side, float value) {
     X(transform, "UnityEngine.Component", "get_transform", 0) \
     X(child, "UnityEngine.Transform", "IsChildOf", 1) \
     X(local, "UnityEngine.Transform", "GetLocalPositionAndRotation", 2) \
+    X(world_p, "UnityEngine.Transform", "get_position_Injected", 1) \
+    X(world_q, "UnityEngine.Transform", "get_rotation_Injected", 1) \
     X(place, "UnityEngine.Transform", "SetLocalPositionAndRotation_Injected", 2)
 #define FIELDS(X) \
     X(devices, "PSVRHelper", "_psvrDeviceManager") \
@@ -41,14 +43,20 @@ static float rate(int side, float value) {
     X(trail, "SaberModelController", "_saberTrail") \
     X(top, "Saber", "_saberBladeTopTransform") \
     X(bottom, "Saber", "_saberBladeBottomTransform") \
-    X(handle, "Saber", "_handleTransform")
+    X(handle, "Saber", "_handleTransform") \
+    X(moves, "SaberTrail", "_movementData") \
+    X(moves_all, "SaberMovementData", "_data") \
+    X(moves_next, "SaberMovementData", "_nextAddIndex") \
+    X(move_top, "BladeMovementDataElement", "topPos") \
+    X(move_bottom, "BladeMovementDataElement", "bottomPos")
 #define X(id, cls, name, argc) static BsMethod *m_##id;
 METHODS(X)
 #undef X
 #define X(id, cls, name) static int f_##id;
 FIELDS(X)
 #undef X
-static BsClass *k_model, *k_saber;
+static BsClass *k_model, *k_saber, *k_moves;
+static int move_size;
 #define STATIC(id, ret) ((ret (*)(const void *))*(void *const *)m_##id)(m_##id)
 static int instance(void *obj) { return bs_alive(obj) ? BS_CODE(m_id, int, void *)(obj, m_id) : 0; }
 static bool active(void *obj) { return bs_alive(obj) && BS_CODE(m_active, bool, void *)(obj, m_active); }
@@ -60,8 +68,8 @@ static void *ancestor(void *obj, BsClass *cls) {
 }
 static bool under(void *obj, void *root) { return obj == root || BS_CODE(m_child, bool, void *, void *)(obj, root, m_child); }
 
-// Keep IDs, not managed pointers, across callbacks. Stock trails run after both Updates.
-static void custom_trails(void *manager, bool disabling);
+// Keep IDs, not managed pointers, across callbacks. Trails and effects are drawn after both Updates.
+static void models(void *manager, bool disabling);
 static void (*o_manager_disable)(void *, BsMethod *);
 static struct { int frame; bool seen; float value[2]; } input;
 static struct { int frame; bool seen; int id[2]; } sabers;
@@ -83,13 +91,14 @@ static void hk_sabers(void *self, BsMethod *method) {
     bool duplicate = sabers.seen && sabers.frame == frame;
     sabers.frame = frame, sabers.seen = true;
     sabers.id[0] = sabers.id[1] = 0;
-    if (duplicate || !active(self)) return;
-    sabers.id[0] = instance(BS_FIELD(void *, self, f_left));
-    sabers.id[1] = instance(BS_FIELD(void *, self, f_right));
-    custom_trails(self, false);
+    if (!duplicate && active(self)) {
+        sabers.id[0] = instance(BS_FIELD(void *, self, f_left));
+        sabers.id[1] = instance(BS_FIELD(void *, self, f_right));
+    }
+    models(self, false);
 }
 static void hk_manager_disable(void *self, BsMethod *method) {
-    custom_trails(self, true);
+    models(self, true);
     o_manager_disable(self, method);
 }
 
@@ -98,6 +107,7 @@ struct hand {
     int trail, saber, model, frame, mode;
     float turns;
     struct pose base, written;
+    struct pose turn;  // From where the hand has a point of the saber to where it is shown, in the world.
 };
 static struct hand hands[2];
 static bool valid(struct pose a) {
@@ -112,6 +122,18 @@ static bool same_rotation(struct quat a, struct quat b) {
     return fabsf(a.x-s*b.x) < 1e-5f && fabsf(a.y-s*b.y) < 1e-5f && fabsf(a.z-s*b.z) < 1e-5f && fabsf(a.w-s*b.w) < 1e-5f;
 }
 static bool same(struct pose a, struct pose b) { return same_position(a.p, b.p) && same_rotation(a.q, b.q); }
+static struct quat times(struct quat a, struct quat b) {
+    return (struct quat){ a.w*b.x + a.x*b.w + a.y*b.z - a.z*b.y, a.w*b.y - a.x*b.z + a.y*b.w + a.z*b.x, a.w*b.z + a.x*b.y - a.y*b.x + a.z*b.w, a.w*b.w - a.x*b.x - a.y*b.y - a.z*b.z };
+}
+static struct vec3 put(struct pose a, struct vec3 v) {
+    struct quat r = times(times(a.q, (struct quat){ v.x, v.y, v.z, 0 }), (struct quat){ -a.q.x, -a.q.y, -a.q.z, a.q.w });
+    return (struct vec3){ a.p.x + r.x, a.p.y + r.y, a.p.z + r.z };
+}
+static struct pose join(struct pose a, struct pose b) { return (struct pose){ put(a, b.p), times(a.q, b.q) }; }
+static struct pose back(struct pose a) {
+    struct quat q = { -a.q.x, -a.q.y, -a.q.z, a.q.w };
+    return (struct pose){ put((struct pose){ .q = q }, (struct vec3){ -a.p.x, -a.p.y, -a.p.z }), q };
+}
 static struct pose moved(struct hand *h) {
     struct pose a = h->base;
     struct quat q = a.q;
@@ -142,7 +164,7 @@ static void *cosmetic(void *model, void *saber, void *trail) {
 static bool idle(bool disabling) {
     return !hands[0].trail && !hands[1].trail && (disabling || trick.now == OFF || (input.value[0] < threshold() && input.value[1] < threshold()));
 }
-static void animate(void *trail, bool disabling, bool custom) {
+static void animate(void *trail, bool disabling) {
     if (idle(disabling)) return;
     int id = instance(trail);
     if (!id) return;
@@ -171,13 +193,13 @@ static void animate(void *trail, bool disabling, bool custom) {
     }
     int frame = STATIC(frame, int), side = sid == sabers.id[1];
     float dt = STATIC(delta, float), value = input.value[side];
-    // A manager can update just before PSVRHelper. Only that path may use the
-    // preceding frame's sample; a stopped input stream cannot sustain a trick.
-    bool fresh = input.frame == frame || (custom && (unsigned)frame - (unsigned)input.frame == 1);
-    bool ready = !disabling && (trick.now == SPIN || trick.now == THROW) && (custom ? active(model) : active(trail)) && active(saber)
+    // The manager can update just before PSVRHelper, so the preceding frame's sample
+    // is fine. A stopped input stream cannot sustain a trick.
+    bool fresh = (unsigned)frame - (unsigned)input.frame <= 1;
+    bool ready = !disabling && (trick.now == SPIN || trick.now == THROW) && active(model) && active(saber)
         && sabers.seen && sabers.frame == frame && sabers.id[side] == sid && sabers.id[0] != sabers.id[1]
         && input.seen && fresh && value >= 0 && value <= 1 && dt > 0 && dt <= .1f;
-    if (trick.now == SPIN && (value < threshold() || !rate(side, value))) ready = false;
+    bool wanted = value >= threshold() && (trick.now != SPIN || rate(side, value));
     if (h && (!ready || h != &hands[side] || trick.now != h->mode)) {
         place(tr, h->base);
         *h = (struct hand){0};
@@ -186,13 +208,21 @@ static void animate(void *trail, bool disabling, bool custom) {
     if (!ready) return;
     if (!h) {
         h = &hands[side];
-        if (value < threshold() || h->trail) return;
+        if (!wanted || h->trail) return;
         static unsigned started;
-        if (started < 4) { ++started; bs_log("started %s on hand %d, %s trail", trick.now == SPIN ? "spin" : "throw", side, custom ? "disabled" : "active"); }
+        if (started < 4) { ++started; bs_log("started %s on hand %d, %s trail", trick.now == SPIN ? "spin" : "throw", side, active(trail) ? "active" : "disabled"); }
         *h = (struct hand){ .trail = id, .saber = sid, .model = mid, .mode = trick.now, .base = now };
     } else if (h->frame == frame) return;
     h->frame = frame;
-    if (h->mode == SPIN) {
+    if (h->mode == SPIN && !wanted) {  // Back the shorter way, as on PC. A jump would show in the trail.
+        float home = h->turns > .5f ? 1 : 0;
+        h->turns += (home - h->turns) * fminf(1, dt * 20);
+        if (fabsf(home - h->turns) < 5 / 360.f) {
+            place(tr, h->base);
+            *h = (struct hand){0};
+            return;
+        }
+    } else if (h->mode == SPIN) {
         h->turns += dt * rate(side, value);
         if (h->turns >= 1) h->turns -= 1;
         if (h->turns < 0) h->turns += 1;
@@ -207,11 +237,15 @@ static void animate(void *trail, bool disabling, bool custom) {
     }
     h->written = moved(h);
     if (!same(now, h->written)) place(tr, h->written);
+    struct pose world;
+    BS_CODE(m_world_p, void, void *, struct vec3 *)(tr, &world.p, m_world_p);
+    BS_CODE(m_world_q, void, void *, struct quat *)(tr, &world.q, m_world_q);
+    h->turn = join(join(world, back(h->base)), join(h->written, back(world)));
+    if (!valid(h->turn)) h->turn = (struct pose){ .q = { 0, 0, 0, 1 } };
 }
-// Custom Models disables the stock SaberTrail when the model supplies effects.
-// That disables LateUpdate too. Resolve the exact model from this frame's saber
-// and retain the same hierarchy, blade marker and pose ownership checks.
-static void custom_trails(void *manager, bool disabling) {
+// Resolve the exact model from this frame's sabers. Before any LateUpdate, so that
+// the trails and effects of Custom Models start from where the model is shown.
+static void models(void *manager, bool disabling) {
     if (idle(disabling)) return;
     void *type = il2cpp_class_get_type(k_model);
     void *managed = type ? il2cpp_type_get_object(type) : NULL;
@@ -222,16 +256,31 @@ static void custom_trails(void *manager, bool disabling) {
         void *model = BS_CODE(m_descendant, void *, void *, void *, bool)(saber, managed, true, m_descendant);
         if (!bs_alive(model)) continue;
         void *trail = BS_FIELD(void *, model, f_trail);
-        if (!bs_alive(trail) || active(trail) || ancestor(trail, k_saber) != saber || ancestor(trail, k_model) != model) continue;
-        animate(trail, disabling, true);
+        if (!bs_alive(trail) || ancestor(trail, k_saber) != saber || ancestor(trail, k_model) != model) continue;
+        animate(trail, disabling);
     }
 }
 static void hk_late(void *self, BsMethod *method) {
+    struct hand *h = NULL;
+    if (hands[0].trail || hands[1].trail) {
+        int id = instance(self), frame = STATIC(frame, int);
+        for (int i = 0; i < 2 && id; i++) if (hands[i].trail == id) h = &hands[i];
+        if (h && (h->frame != frame || sabers.frame != frame)) animate(self, true), h = NULL;  // The manager has stopped.
+    }
+    // The game's trail follows the newest place of the blade. Cuts are judged by the same data, so it is moved only while the trail reads it.
+    void *data = h ? BS_FIELD(void *, self, f_moves) : NULL;
+    void *all = data && BS_FIELD(BsClass *, data, 0) == k_moves ? BS_FIELD(void *, data, f_moves_all) : NULL;
+    int count = all ? BS_FIELD(int, all, 0x18) : 0, last = count ? BS_FIELD(int, data, f_moves_next) - 1 : 0;
+    if (last < 0) last += count;
+    if (last >= count || last < 0 || move_size < 24) { o_late(self, method); return; }
+    char *newest = (char *)all + 0x20 + (size_t)last * (size_t)move_size - 16;  // Offsets of a struct count its object header.
+    struct vec3 *top = (void *)(newest + f_move_top), *bottom = (void *)(newest + f_move_bottom), hand[2] = { *top, *bottom };
+    *top = put(h->turn, hand[0]), *bottom = put(h->turn, hand[1]);
     o_late(self, method);
-    animate(self, false, false);
+    *top = hand[0], *bottom = hand[1];
 }
 static void hk_disable(void *self, BsMethod *method) {
-    animate(self, true, false);
+    animate(self, true);
     o_disable(self, method);
 }
 static bool install_hooks(void) {
@@ -246,7 +295,10 @@ static bool install_hooks(void) {
     return true;
 }
 static bool start(void) {
-    if (!bs_runtime_ready() || !(k_model = bs_class("SaberModelController")) || !(k_saber = bs_class("Saber"))) return false;
+    if (!bs_runtime_ready() || !(k_model = bs_class("SaberModelController")) || !(k_saber = bs_class("Saber")) || !(k_moves = bs_class("SaberMovementData"))) return false;
+    BsClass *move = bs_class("BladeMovementDataElement");
+    if (!move) return false;
+    move_size = il2cpp_class_instance_size(move) - 16;
 #define X(id, cls, name, argc) if (!(m_##id = bs_method(cls, name, argc))) return false;
     METHODS(X)
 #undef X

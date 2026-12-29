@@ -9,10 +9,14 @@ struct object {
     void *header[2], *alive;
     int id;
     struct object *parent, *model, *saber, *trail, *top, *bottom, *handle, *left, *right;
-    void *devices;
+    void *devices, *moves;
     bool focus, vr;
     struct pose pose;
 };
+struct element { float time, angle; struct vec3 top, bottom, normal; };
+static struct { void *header[2]; int next; void *all; } blade_moves[2];
+static struct { char header[0x18]; int count, pad; struct element at[3]; } blade_data[2];
+static struct vec3 seen_top[2], seen_bottom[2];
 static struct object helper, manager, root[2], model[2], trail[2], blade[2][3];
 static int frame, writes, reads, updates, originals, disables;
 static float dt = .025f, pressure[2];
@@ -59,14 +63,35 @@ static void set(void *obj, struct vec3 *p, struct quat *q, BsMethod *m) {
     writes++;
 }
 static void update(void *obj, BsMethod *m) { (void)obj, (void)m; updates++; }
-static void late(void *obj, BsMethod *m) { (void)obj, (void)m; originals++; }
+static void world_p(void *obj, struct vec3 *p, BsMethod *m) { (void)m; struct object *o = obj; *p = join(o->parent->pose, o->pose).p; }
+static void world_q(void *obj, struct quat *q, BsMethod *m) { (void)m; struct object *o = obj; *q = join(o->parent->pose, o->pose).q; }
+static int newest(int i) { return (blade_moves[i].next + 2) % 3; }
+static void late(void *obj, BsMethod *m) {
+    (void)m;
+    int i = obj == &trail[1];
+    seen_top[i] = blade_data[i].at[newest(i)].top, seen_bottom[i] = blade_data[i].at[newest(i)].bottom;
+    originals++;
+}
 static void disable(void *obj, BsMethod *m) { (void)obj, (void)m; disables++; }
 static void tick(void) {
     frame++;
-    hk_sabers(&manager, NULL);
     hk_input(&helper, NULL);
+    hk_sabers(&manager, NULL);
     hk_late(&trail[0], NULL);
     hk_late(&trail[1], NULL);
+}
+static bool at(struct vec3 a, struct vec3 b) { return fabsf(a.x-b.x) < 1e-4f && fabsf(a.y-b.y) < 1e-4f && fabsf(a.z-b.z) < 1e-4f; }
+// The trail gets the ends of the blade where the model shows them, and the game's own data is as it was afterwards.
+static void check_trail(int i, struct pose rest, bool turned) {
+    struct pose hand = join(root[i].pose, rest), shown = join(root[i].pose, model[i].pose);
+    struct vec3 low = { 0, 0, .1f }, high = { 0, 0, 1 };
+    for (int k = 0; k < 3; k++) blade_data[i].at[k] = (struct element){ .top = put(hand, high), .bottom = put(hand, low) };
+    blade_moves[i].next = (blade_moves[i].next + 1) % 3;
+    struct element before[3];
+    memcpy(before, blade_data[i].at, sizeof(before));
+    hk_late(&trail[i], NULL);
+    assert(at(seen_top[i], put(shown, high)) && at(seen_bottom[i], put(shown, low)) && at(seen_top[i], put(hand, high)) != turned);
+    assert(!memcmp(before, blade_data[i].at, sizeof(before)));
 }
 static struct object make(int id) { return (struct object){ .alive = &manager, .id = id }; }
 int main(void) {
@@ -77,13 +102,15 @@ int main(void) {
     assert(install_hooks() && hook_calls == 5);
     refuse_required = true;
     assert(!install_hooks());
-    BIND(descendant, parent);
+    BIND(descendant, parent); BIND(world_p, world_p); BIND(world_q, world_q);
     BIND(active, enabled); BIND(transform, tr); BIND(parent, parent); BIND(child, child); BIND(local, local); BIND(place, set);
 #undef BIND
 #define FIELD(id, member) f_##id = offsetof(struct object, member)
     FIELD(input, focus); FIELD(vr, vr); FIELD(devices, devices); FIELD(left, left); FIELD(right, right);
-    FIELD(top, top); FIELD(bottom, bottom); FIELD(handle, handle); FIELD(trail, trail);
+    FIELD(top, top); FIELD(bottom, bottom); FIELD(handle, handle); FIELD(trail, trail); FIELD(moves, moves);
 #undef FIELD
+    f_moves_next = 0x10, f_moves_all = 0x18, f_move_top = 0x18, f_move_bottom = 0x24, move_size = sizeof(struct element);
+    k_moves = (BsClass *)&frame;
     o_sabers = o_input = update, o_late = late, o_disable = disable;
     k_model = model, k_saber = root;
     il2cpp_class_get_type = il2cpp_type_get_object = identity;
@@ -95,6 +122,8 @@ int main(void) {
     for (int i = 0; i < 2; i++) {
         root[i] = make(3+i), model[i] = make(5+i), trail[i] = make(7+i);
         root[i].model = &model[i];
+        root[i].pose = (struct pose){ { i ? .4f : -.4f, 1, .3f }, { 0, .6f, 0, .8f } };
+        blade_moves[i].header[0] = k_moves, blade_moves[i].all = &blade_data[i], blade_data[i].count = 3, trail[i].moves = &blade_moves[i];
         model[i].pose = rest, model[i].parent = &root[i], model[i].trail = &trail[i];
         trail[i].model = &model[i], trail[i].saber = &root[i];
         for (int j = 0; j < 3; j++) blade[i][j] = make(10+i*3+j), blade[i][j].parent = &root[i];
@@ -106,17 +135,25 @@ int main(void) {
     trick.now = SPIN;
     tick();
     assert(writes == 1 && reads == 2 && !same(model[0].pose, rest) && same(model[1].pose, rest));
+    check_trail(0, rest, true), check_trail(1, rest, false);
     for (int i = 0; i < 200; i++) tick();
     assert(fabsf(hands[0].turns - .05f) < .0001f);
+    for (int i = 0; i < 5; i++) tick();
+    float before = hands[0].turns;
     pressure[0] = 0, pressure[1] = 1, tick();
-    assert(same(model[0].pose, rest) && !same(model[1].pose, rest));
+    assert(!same(model[0].pose, rest) && hands[0].turns < before && !same(model[1].pose, rest));  // It turns back, the shorter way.
+    check_trail(0, rest, true), check_trail(1, rest, true);
+    for (int i = 0; i < 10; i++) tick();
+    assert(same(model[0].pose, rest) && !hands[0].trail && !same(model[1].pose, rest));
+    check_trail(0, rest, false);
     hk_disable(&trail[1], NULL);
     assert(disables == 1 && same(model[1].pose, rest));
     analog.now = 1, left_spin.now = 3, right_spin.now = 5, pull.now = 1;
     assert(rate(0, .5f) == -.25f && rate(1, 1) == 0);
     pressure[0] = .3f, pressure[1] = 0, tick();
     assert(hands[0].turns > .99f && hands[0].turns < 1);
-    pull.now = 2, tick();
+    pull.now = 2;
+    for (int i = 0; i < 10; i++) tick();
     assert(!hands[0].trail && same(model[0].pose, rest));
     analog.now = left_spin.now = right_spin.now = pull.now = 0;
     pressure[0] = 0, pressure[1] = 1, trick.now = THROW;

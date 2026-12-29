@@ -40,6 +40,10 @@ int main(void) {
     assert(!c.third && c.fov == 75 && c.no_msaa && c.pivot && !c.hide && c.keep == ~0u && c.fps == 30 && c.limit[5][0] == 0 && c.limit[5][1] == 0 && isinf(c.limit[4][1]));
 
     assert(!LOAD(cam_default_third) && c.third && c.fov == 60 && c.pos.z < 0);
+    // The player (at 0 0) and a note 10 m ahead are both in the picture, on either side of its middle.
+    const float half = atanf(tanf(30 * CAM_RAD) * 16 / 9) / CAM_RAD, player = atan2f(-c.pos.x, -c.pos.z) / CAM_RAD - c.rot.y, note = atan2f(-c.pos.x, 10 - c.pos.z) / CAM_RAD - c.rot.y;
+    assert(c.pos.x > 1.5f && player < -5 && player > 10 - half && note > 5 && note < half - 10);
+    assert(strlen(cam_old_third) < 1024 && !LOAD(cam_old_third) && c.pos.x == 0.9f);
     assert(!LOAD(cam_default));
 
     // First person: snaps, then follows smoothly, stays upright, and the offset turns with the head.

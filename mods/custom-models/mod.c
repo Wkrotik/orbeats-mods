@@ -82,6 +82,8 @@ enum { LAYER_AVATAR = 10, LAYER_OUTSIDE = 3 };  // the headset sees the first. T
     X(tr_rot, "UnityEngine.Transform", "get_rotation_Injected", 1) \
     X(tr_place, "UnityEngine.Transform", "SetPositionAndRotation_Injected", 2) \
     X(tr_place_in, "UnityEngine.Transform", "SetLocalPositionAndRotation_Injected", 2) \
+    X(tr_place_of, "UnityEngine.Transform", "get_localPosition_Injected", 1) \
+    X(tr_turn_of, "UnityEngine.Transform", "get_localRotation_Injected", 1) \
     X(tr_scale, "UnityEngine.Transform", "set_localScale_Injected", 1) \
     X(hand_node, "VRController", "get_node", 0) \
     X(saber_type, "Saber", "get_saberType", 0) \
@@ -597,7 +599,7 @@ static void character_draw(void *camera, bool song, double now) {
 
 struct live_fx { struct held mesh, pos, color; float state[BSM_DRIVERS]; struct sparks *sparks; };
 static struct live {  // one saber that is on show
-    struct held root;
+    struct held root, handle;  // handle: the one of the game that this stands in for, in menus
     int hand;
     float color[3], speed;
     struct track track;
@@ -608,7 +610,7 @@ static bool g_cut[2];  // this hand has just cut a note
 
 static void live_free(struct live *l) {
     if (bs_alive(l->root.obj)) CALL(obj_destroy, void, (void *), CALL(comp_go, void *, (void *), l->root.obj));
-    hold(&l->root, NULL);
+    hold(&l->root, NULL); hold(&l->handle, NULL);
     for (int i = 0; i < BSM_FX; i++) {
         if (bs_alive(l->fx[i].mesh.obj)) CALL(obj_destroy, void, (void *), l->fx[i].mesh.obj);
         hold(&l->fx[i].mesh, NULL); hold(&l->fx[i].pos, NULL); hold(&l->fx[i].color, NULL);
@@ -639,8 +641,8 @@ static void live_fx_start(struct live_fx *x, const struct bsm_fx *f, void *root,
     CALL(rend_mat, void, (void *, void *), CALL(go_add, void *, (void *, void *), go, type_of(k_renderer)), mat);
 }
 
-// Puts the model with its effects on a saber or controller. `colors` is the game's ColorManager.
-static void show_saber(struct model *m, void *parent, int hand, void *colors, int layer) {
+// Puts the model with its effects on a saber or controller. `colors` is the game's ColorManager, `handle` what the model stands in for there, if it can move.
+static void show_saber(struct model *m, void *parent, void *handle, int hand, void *colors, int layer) {
     struct color c = hand ? (struct color){ 0.157f, 0.557f, 0.824f, 1 } : (struct color){ 0.784f, 0.078f, 0.078f, 1 };
     if (colors) c = CALL(saber_color, struct color, (void *, int), colors, hand);
     for (uint32_t i = 0; i < m->b.nmat; i++) {
@@ -654,6 +656,7 @@ static void show_saber(struct model *m, void *parent, int hand, void *colors, in
     struct live *l = &g_live[n];
     live_free(l);
     hold(&l->root, root);
+    hold(&l->handle, handle);
     l->hand = hand;
     l->color[0] = c.r; l->color[1] = c.g; l->color[2] = c.b;
     memset(g_sparks[n], 0, sizeof(g_sparks[n]));
@@ -671,6 +674,12 @@ static void live_draw(struct live *l, double now, struct v3 eye) {
     const struct model *m = &g_model[SABER];
     struct track *k = &l->track;
     struct m44 world, local;
+    if (bs_alive(l->handle.obj)) {  // The controller settings of the game and Saber Offset move the handle.
+        float place[3], turn[4];
+        CALL(tr_place_of, void, (void *, float *), l->handle.obj, place);
+        CALL(tr_turn_of, void, (void *, float *), l->handle.obj, turn);
+        CALL(tr_place_in, void, (void *, const float *, const float *), l->root.obj, place, turn);
+    }
     CALL(tr_world, void, (void *, struct m44 *), l->root.obj, &world);
     CALL(tr_local, void, (void *, struct m44 *), l->root.obj, &local);
     double before = k->count ? k->t[k->newest] : now;
@@ -740,7 +749,7 @@ static void hk_saber_init(void *self, void *parent, void *saber, struct color ti
     void *tr = CALL(comp_tr, void *, (void *), self);
     static const char *const own[] = { "BasicSaber", "FakeGlow0", "FakeGlow1" };  // the trail stays
     for (int i = 0; i < 3; i++) hide_component(CALL(tr_find, void *, (void *, void *), tr, il2cpp_string_new(own[i])));
-    show_saber(m, tr, hand, colors, LAYER_SABER);
+    show_saber(m, tr, NULL, hand, colors, LAYER_SABER);
     bs_log("saber %d is %s", hand, m->name);
 }
 
@@ -763,7 +772,7 @@ static void menu_sabers(void) {
         if (!m) continue;
         void *glows = component_children(handle, k_handle_glow);
         void *colors = array_len(glows) ? BS_FIELD(void *, ITEMS(void *, glows)[0], f_handle_colors) : NULL;
-        show_saber(m, tr, right, colors, CALL(go_get_layer, int, (void *), go));
+        show_saber(m, tr, handle, right, colors, CALL(go_get_layer, int, (void *), go));
         count++;
     }
     if (count) bs_log("menu: %d controllers are %s", count, m->name);

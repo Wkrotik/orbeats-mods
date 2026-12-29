@@ -35,10 +35,13 @@ static const char cam_default[] =
     "  \"targetPos\": { \"x\": 0, \"y\": 0, \"z\": 0 },\n  \"targetRot\": { \"x\": 0, \"y\": 0, \"z\": 0 },\n"
     "  \"MovementScript\": { \"scriptList\": [], \"fromOrigin\": true, \"enableInMenu\": false }\n}\n";
 
-static const char cam_default_third[] =
-    "{\n  \"type\": \"Positionable\",\n  \"FOV\": 60,\n  \"antiAliasing\": 1,\n  \"FPSLimiter\": { \"fpsLimit\": 30 },\n"
-    "  \"targetPos\": { \"x\": 0.9, \"y\": 2, \"z\": -2 },\n  \"targetRot\": { \"x\": 8, \"y\": -15, \"z\": 0 },\n"
-    "  \"MovementScript\": { \"scriptList\": [], \"fromOrigin\": true, \"enableInMenu\": false }\n}\n";
+#define CAM_THIRD(place, turn) \
+    "{\n  \"type\": \"Positionable\",\n  \"FOV\": 60,\n  \"antiAliasing\": 1,\n  \"FPSLimiter\": { \"fpsLimit\": 30 },\n" \
+    "  \"targetPos\": { " place " },\n  \"targetRot\": { " turn " },\n" \
+    "  \"MovementScript\": { \"scriptList\": [], \"fromOrigin\": true, \"enableInMenu\": false }\n}\n"
+// Beside and behind the player: they are left of the middle, and the notes come from the right.
+static const char cam_default_third[] = CAM_THIRD("\"x\": 2, \"y\": 1.9, \"z\": -1.8", "\"x\": 10, \"y\": -33, \"z\": 0");
+static const char cam_old_third[] = CAM_THIRD("\"x\": 0.9, \"y\": 2, \"z\": -2", "\"x\": 8, \"y\": -15, \"z\": 0");  // Until 1.0.1.
 
 // ---------------------------------------------------------------- maths, with Unity's conventions
 

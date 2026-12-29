@@ -263,6 +263,9 @@ static bool start(void) {
         bs_folder(FOLDER "/MovementScripts");
         bs_write_text(FOLDER "/" ORB_FIRST_PERSON ".json", cam_default);
         bs_write_text(FOLDER "/" ORB_THIRD_PERSON ".json", cam_default_third);
+    } else {
+        char now[1024];  // Who has changed the file keeps it.
+        if (bs_read_text(FOLDER "/" ORB_THIRD_PERSON ".json", now, sizeof(now)) && !strcmp(now, cam_old_third)) bs_write_text(FOLDER "/" ORB_THIRD_PERSON ".json", cam_default_third);
     }
     if (!(bs_hook("AudioTimeSyncController", "StartSong", 1, (void *)hk_song, (void **)&o_song) &&
           bs_hook("SmoothCamera", "LateUpdate", 0, (void *)hk_late, (void **)&o_late) &&

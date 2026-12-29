@@ -39,6 +39,7 @@ enum { IDLE, RECORD, PLAY };
     X(rend_set_mat, "UnityEngine.Renderer", "set_sharedMaterial", 1) \
     X(text, "TMPro.TMP_Text", "set_text", 1) \
     X(min_width, "UnityEngine.UI.LayoutElement", "set_minWidth", 1) \
+    X(get_min_width, "UnityEngine.UI.LayoutElement", "get_minWidth", 0) \
     X(press, "UnityEngine.UI.Button", "Press", 0)
 #define X(id, cls, name, argc) static BsMethod *m_##id;
 METHODS(X)
@@ -212,6 +213,29 @@ static void save(bool cleared) {
 
 // ---------------------------------------------------------------- the button
 
+// The row of Play and Practice ends where PlaylistManager's "+" and SongCore's "?" are. Three buttons fit only when all of them are narrower.
+static void narrow(void *view, bool on) {
+    enum { MOST = 4 };
+    static void *row;              // the row that is narrow now
+    static uint32_t row_handle;
+    static float was[2][MOST];     // how wide Play and Practice are without us
+    void *two[2] = { BS_FIELD(void *, view, f_play), BS_FIELD(void *, view, f_practice) };
+    if (!bs_alive(two[0]) || !bs_alive(two[1])) return;
+    void *this = CALL(tr_parent, void *, (void *), tr_of(two[1]));
+    if (on == (row == this)) return;
+    for (int k = 0; k < 2; k++) {
+        int n;
+        void *layout = children(tr_of(two[k]), k_layout, &n);
+        for (int i = 0; i < n && i < MOST; i++) {
+            if (on) was[k][i] = CALL(get_min_width, float, (void *), ITEM(layout, i));
+            CALL(min_width, void, (void *, float), ITEM(layout, i), on ? 16 : was[k][i]);
+        }
+    }
+    const float size = on ? 0.9f : 1;
+    CALL(tr_scale, void, (void *, const struct vec3 *), this, &(struct vec3){ size, size, size });
+    keep(&row, &row_handle, on ? this : NULL);
+}
+
 static bool make_button(void *view, void *practice) {
     if (bs_alive(g_button) && g_view == view) return true;
     static uint32_t button_handle, view_handle;
@@ -225,7 +249,7 @@ static bool make_button(void *view, void *practice) {
     if (text) CALL(text, void, (void *, void *), text, il2cpp_string_new("REPLAY"));
     int n;
     void *layout = children(tr, k_layout, &n);
-    for (int i = 0; i < n; i++) CALL(min_width, void, (void *, float), ITEM(layout, i), 16);  // three have to fit
+    for (int i = 0; i < n; i++) CALL(min_width, void, (void *, float), ITEM(layout, i), 16);
     void *button = first(tr, k_button);
     if (!bs_alive(button)) { CALL(remove, void, (void *), go); return false; }
     keep(&g_button, &button_handle, button);
@@ -242,7 +266,10 @@ static void hk_refresh(void *self, const BsMethod *method) {
     if (!bs_alive(practice)) return;
     // Practice is hidden where a level is only picked, as in multiplayer.
     bool show = CALL(go_is_active, bool, (void *), go_of(practice)) && name_of(name, sizeof(name), &BS_FIELD(char, self, f_view_key)) && read_info(name, &info);
-    if (show ? make_button(self, practice) : bs_alive(g_button) && g_view == self) CALL(go_active, void, (void *, bool), go_of(g_button), show);
+    if (show ? make_button(self, practice) : bs_alive(g_button) && g_view == self) {
+        CALL(go_active, void, (void *, bool), go_of(g_button), show);
+        narrow(self, show);
+    }
 }
 
 static void hk_click(void *self, void *event, const BsMethod *method) {
