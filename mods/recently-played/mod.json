@@ -1,7 +1,7 @@
 {
   "name": "RecentlyPlayed",
   "author": "Tatenshi / OrBeats",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "A category of its own in the song selection, with the songs you played last. You choose how many it remembers.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/Tatenshi/RecentlyPlayed",

@@ -1,7 +1,7 @@
 {
   "name": "BeatTogether",
   "author": "OrBeats, after the BeatTogether team, EnderdracheLP and Goobwabber",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Multiplayer with players on PC, Quest and PS4 over the servers of BeatTogether, with custom songs that everyone in the room has. Goes online when you open Multiplayer: the server and the other players see your name.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/BeatTogether/BeatTogether.Quest",

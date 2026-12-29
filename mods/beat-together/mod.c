@@ -26,6 +26,7 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
 #define KEY "BeatmapKeyNetSerializable"
 
 #define FIELDS(X) \
+    X(provided, "HMUI.FlowCoordinator", "_viewControllersWereProvided") X(first_screen, "HMUI.FlowCoordinator", "_providedMainViewController") X(joining, MODE, "_joiningLobbyViewController") \
     X(unified, MODE, "_unifiedNetworkPlayerModel") X(status, MODE, "_multiplayerStatusModel") X(config, "MultiplayerStatusModel", "_networkConfig") \
     X(gamelift, "UnifiedNetworkPlayerModel", "_gameLiftNetworkPlayerModel") \
     X(api, "NetworkConfigSO", "_graphUrl") X(status_url, "NetworkConfigSO", "_multiplayerStatusUrl") X(quick_url, "NetworkConfigSO", "_quickPlaySetupUrl") \
@@ -43,7 +44,8 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
     X(id_mode, "BeatmapKey", "beatmapCharacteristic") X(id_difficulty, "BeatmapKey", "difficulty") \
     X(ticking, "MultiplayerPsPlusFeatureNotifier", "_coroutine") X(mode_name, "BeatmapCharacteristicSO", "_serializedName") X(cover, "LevelBar", "_defaultArtworkImage")
 #define METHODS(X) \
-    X(plus, MODE, "CheckPsPremiumAvailabilityAsync", 1) X(online, MODE, "CheckPsMultiplayerAvailabilityAsync", 1) X(user, "PS4PlatformUserModel", "GetUserInfo", 1) \
+    X(plus, "PS4PSPlusHelper", "GetPremiumStatusAsync", 1) X(online, "PS4OnlineServicesAvailabilityModel", "GetOnlineServicesAvailabilityAsync", 0) X(provide, "HMUI.FlowCoordinator", "ProvideInitialViewControllers", 5) \
+    X(user, "PS4PlatformUserModel", "GetUserInfo", 1) \
     X(token, "PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0) X(entitled, "NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1) \
     X(info_new, "UserInfo", ".ctor", 3) X(state, "MultiplayerSessionManager", "SetLocalPlayerState", 2) X(put, "LiteNetLib.Utils.NetDataWriter", "Put", 3) \
     X(level_new, "BeatmapLevel", ".ctor", 17) X(keys, "BeatmapLevel", "GetBeatmapKeys", 0) X(media_new, "StaticPreviewMediaData", ".ctor", 2) \
@@ -153,7 +155,7 @@ static void use_server(void *config) {
 
 // A random number for this profile of the PS4. The server gets it and may show it to the other players of a room.
 static const char *own_number(void) {
-    static char id[33];
+    static char id[40];  // A file that fills all the room counts as too large.
     if (orb->option_read("beat-together-id", id, sizeof(id)) && strlen(id) == 32 && strspn(id, "0123456789abcdef") == 32) return id;
     uint64_t mix[2] = { 14695981039346656037ull, 1099511628211ull }, from[3] = { sceKernelGetProcessTime(), (uint64_t)(uintptr_t)&mix, (uint64_t)(uintptr_t)il2cpp_string_new };
     uint8_t more[32] = { 0 };
@@ -164,7 +166,7 @@ static const char *own_number(void) {
         for (size_t k = 0; k < sizeof(more); k++) mix[i] = (mix[i] ^ more[(k + 16 * (size_t)i) % 32]) * 1099511628211ull;
         from[0] += sceKernelGetProcessTime();
     }
-    snprintf(id, sizeof(id), "%016lx%016lx", (unsigned long)mix[0], (unsigned long)mix[1]);
+    snprintf(id, 33, "%016lx%016lx", (unsigned long)mix[0], (unsigned long)mix[1]);
     orb->option_write("beat-together-id", id);
     return id;
 }
@@ -196,10 +198,19 @@ static void *hk_token(void *self, BsMethod *method) {
     void *task = done(m_token, value);
     return task ? task : o_token(self, method);
 }
-static void *(*o_plus)(void *, void *, BsMethod *), *(*o_online)(void *, void *, BsMethod *);
-static void *yes(BsMethod *method) { bool value = true; return done(method, &value); }
-static void *hk_plus(void *self, void *cancel, BsMethod *method) { void *task = ours() ? yes(m_plus) : NULL; return task ? task : o_plus(self, cancel, method); }
-static void *hk_online(void *self, void *cancel, BsMethod *method) { void *task = ours() ? yes(m_online) : NULL; return task ? task : o_online(self, cancel, method); }
+// What Sony's service says about this profile. Only the two answers are replaced: the game's own checks around them also show the first screen of multiplayer.
+static void *(*o_plus)(void *, void *, BsMethod *), *(*o_online)(void *, BsMethod *);
+static void *hk_plus(void *self, void *cancel, BsMethod *method) {
+    int authorized = 0;
+    void *task = ours() && g_inside ? done(m_plus, &authorized) : NULL;
+    return task ? task : o_plus(self, cancel, method);
+}
+static void *hk_online(void *self, BsMethod *method) {
+    int available = 0;
+    void *task = ours() && g_inside ? done(m_online, &available) : NULL;
+    if (task) bs_log("the game asked whether it may go online: yes");
+    return task ? task : o_online(self, method);
+}
 static void (*o_notifier)(void *, BsMethod *);
 static void hk_notifier(void *self, BsMethod *method) { if (!ours()) o_notifier(self, method); }  // Tells Sony's service every second that it is in use.
 static void (*o_notifier_end)(void *, BsMethod *);
@@ -496,6 +507,11 @@ static void hk_open(void *self, bool first, bool added, bool enabling, BsMethod 
         else if (model) bs_log("the game does not take the name for this server");
     }
     o_open(self, first, added, enabling, method);
+    if (!added || !ours() || (BS_FIELD(bool, self, f_provided) && BS_FIELD(void *, self, f_first_screen))) return;
+    // The game crashes when a screen opens without anything to show. This is the one it shows while it asks the server.
+    void *joining = BS_FIELD(void *, self, f_joining);
+    bs_log("multiplayer opened without a first screen");
+    if (bs_alive(joining)) BS_CODE(m_provide, void, void *, void *, void *, void *, void *, void *)(self, joining, NULL, NULL, NULL, NULL, m_provide);
 }
 static void hk_leave(void *self, bool removed, bool disabling, BsMethod *method) {
     o_leave(self, removed, disabling, method);
@@ -555,8 +571,8 @@ static bool start(void) {
     (void)bs_hook(LISTS, "Setup", 5, ON(lists));
     return bs_hook(MODE, "DidActivate", 3, ON(open)) &&
            bs_hook(MODE, "DidDeactivate", 2, ON(leave)) &&
-           bs_hook(MODE, "CheckPsPremiumAvailabilityAsync", 1, ON(plus)) &&
-           bs_hook(MODE, "CheckPsMultiplayerAvailabilityAsync", 1, ON(online)) &&
+           bs_hook("PS4PSPlusHelper", "GetPremiumStatusAsync", 1, ON(plus)) &&
+           bs_hook("PS4OnlineServicesAvailabilityModel", "GetOnlineServicesAvailabilityAsync", 0, ON(online)) &&
            bs_hook("PS4PlatformUserModel", "GetUserInfo", 1, ON(user)) &&
            bs_hook("PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0, ON(token)) &&
            bs_hook("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", 1, ON(kind)) &&

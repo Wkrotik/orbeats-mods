@@ -44,7 +44,7 @@ static int count_of(const void *array) { return array ? (int)ORB_FIELD(const uin
 static char g_played[MOST][LONGEST];
 static int g_count;
 static void load(void) {
-    static char text[MOST * LONGEST + 1];
+    static char text[MOST * LONGEST + 2];  // A file that fills all the room counts as too large.
     g_count = 0;
     if (!orb->option_read("recently-played.txt", text, sizeof(text))) return;
     for (char *line = text; *line && g_count < MOST;) {

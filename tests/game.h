@@ -108,7 +108,7 @@ static void *game_runtime(const char *name) {
 static char game_log[8000], game_option[2][40000];  // Its name and its text.
 static void game_logs(const char *id, const char *line) { (void)id; snprintf(game_log + strlen(game_log), sizeof(game_log) - strlen(game_log), "%s\n", line); }
 static bool game_read(const char *name, char *out, size_t size) {
-    if (strcmp(name, game_option[0]) || strlen(game_option[1]) >= size) return false;
+    if (strcmp(name, game_option[0]) || strlen(game_option[1]) >= size - 1) return false;  // As bs_read_text.
     return strcpy(out, game_option[1]), out[0];
 }
 static void game_write(const char *name, const char *text) { snprintf(game_option[0], sizeof(game_option[0]), "%s", name), snprintf(game_option[1], sizeof(game_option[1]), "%s", text); }

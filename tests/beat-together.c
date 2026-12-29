@@ -12,10 +12,10 @@
 #define HASH_C "AAAABBBBCCCCDDDDEEEEFFFF0000111122223333"
 
 // ---- The runtime, as far as this mod asks for more than others
-struct task { const void *klass, *monitor; const char *type; union { bool yes; int status; void *object; struct { uint8_t platform; void *user, *name, *token; } token; } value; };
+struct task { const void *klass, *monitor; const char *type; union { int status; void *object; struct { uint8_t platform; void *user, *name, *token; } token; } value; };
 static const char *const TASKS[][2] = {
-    { "GetUserInfo", "Task<UserInfo>" }, { "GetAuthenticationToken", "Task<AuthenticationToken>" }, { "CheckPsPremiumAvailabilityAsync", "Task<Boolean>" },
-    { "CheckPsMultiplayerAvailabilityAsync", "Task<Boolean>" }, { "GetEntitlementStatus", "Task<EntitlementsStatus>" } };
+    { "GetUserInfo", "Task<UserInfo>" }, { "GetAuthenticationToken", "Task<AuthenticationToken>" }, { "GetPremiumStatusAsync", "Task<GetPremiumStatusResult>" },
+    { "GetOnlineServicesAvailabilityAsync", "Task<OnlineServicesAvailability>" }, { "GetEntitlementStatus", "Task<EntitlementsStatus>" } };
 static const struct game_method *as(BsMethod *m) { return m; }
 static const char *run_name(BsMethod *m) { return as(m)->name; }
 static uint32_t run_count(BsMethod *m) { return as(m)->argc; }
@@ -40,7 +40,7 @@ static void *run_invoke(BsMethod *m, void *self, void **with, void **thrown) {
         if (no_tasks) return *thrown = self, NULL;
         t->type = t->klass;
         if (!strcmp(t->type, "Task<UserInfo>")) t->value.object = with[0];
-        else memcpy(&t->value, with[0], !strcmp(t->type, "Task<Boolean>") ? 1 : !strcmp(t->type, "Task<EntitlementsStatus>") ? 4 : sizeof(t->value.token));
+        else memcpy(&t->value, with[0], strcmp(t->type, "Task<AuthenticationToken>") ? 4 : sizeof(t->value.token));
     } else if (!strcmp(as(m)->name, "InitAuthenticationTokenProvider")) {
         return GAME_USER(self);
     } else if (!strcmp(as(m)->cls, "BeatmapLevel")) {
@@ -79,6 +79,21 @@ static void *find_level(void *model, void *id) {
     assert(model), strcpy(wanted, game_text(id));
     for (int i = 0; i < 2; i++) if (all_songs[i] && SAME(AT(all_songs[i], "BeatmapLevel", "levelID", void *), wanted)) return all_songs[i];
     return NULL;
+}
+// The game's screen for multiplayer: something has to be provided before it returns.
+static bool forgets;
+static int provided_times;
+static void provide(void *self, void *main, void *left, void *right, void *bottom, void *top) {
+    assert(main && !left && !right && !bottom && !top), provided_times++;
+    AT(self, "HMUI.FlowCoordinator", "_viewControllersWereProvided", bool) = true, AT(self, "HMUI.FlowCoordinator", "_providedMainViewController", void *) = main;
+}
+static struct task *online(void) { return ((struct task *(*)(void *, BsMethod *))game_code("PS4OnlineServicesAvailabilityModel", "GetOnlineServicesAvailabilityAsync"))(user_model, ANYTHING); }
+static struct task *asked_online;
+static void open_mode(void *self, bool first, bool added) {
+    (void)first, assert(added);
+    AT(self, "HMUI.FlowCoordinator", "_viewControllersWereProvided", bool) = false, provided_times = 0;
+    if (!forgets) provide(self, AT(self, MODE, "_joiningLobbyViewController", void *), NULL, NULL, NULL, NULL);
+    asked_online = online();
 }
 static char states[400];
 static void set_state(void *self, void *name, bool on) { assert(self); snprintf(states + strlen(states), sizeof(states) - strlen(states), "%c%s ", on ? '+' : '-', game_text(name)); }
@@ -200,8 +215,8 @@ int main(void) {
     write_file(ORB_HOME "/songs/" HARD "-media/map-info.json", INFO("\"requirements\":[\"Noodle Extensions\"]"), strlen(INFO("\"requirements\":[\"Noodle Extensions\"]")));
     all_songs[0] = new_level(LOCAL, "Song"), all_songs[1] = new_level(HARD, "Hard");
 
-    DEF("PS4PlatformUserModel", "GetUserInfo", 1, stock_answer), DEF("PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0, stock_answer), DEF(MODE, "CheckPsPremiumAvailabilityAsync", 1, stock_answer);
-    DEF(MODE, "CheckPsMultiplayerAvailabilityAsync", 1, stock_answer), DEF("NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1, stock_answer), DEF("BeatmapLevelsModel", "GetBeatmapLevel", 1, find_level);
+    DEF("PS4PlatformUserModel", "GetUserInfo", 1, stock_answer), DEF("PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0, stock_answer), DEF("PS4PSPlusHelper", "GetPremiumStatusAsync", 1, stock_answer);
+    DEF("PS4OnlineServicesAvailabilityModel", "GetOnlineServicesAvailabilityAsync", 0, stock_answer), DEF(MODE, "DidActivate", 3, open_mode), DEF("HMUI.FlowCoordinator", "ProvideInitialViewControllers", 5, provide), DEF("NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1, stock_answer), DEF("BeatmapLevelsModel", "GetBeatmapLevel", 1, find_level);
     DEF("MultiplayerSessionManager", "SetLocalPlayerState", 2, set_state), DEF("MultiplayerSessionManager", "StartSession", 2, begin_session), DEF("LiteNetLib.Utils.NetDataWriter", "Put", 3, append);
     DEF(KEY, "LiteNetLib.Utils.INetSerializable.Serialize", 1, cross_key), DEF("MenuRpcManager", "InvokeGetIsEntitledToLevel", 2, cross_3), DEF("MenuRpcManager", "InvokeSetIsEntitledToLevel", 3, cross_3);
     DEF("MenuRpcManager", "SetIsEntitledToLevel", 2, cross_2), DEF("MenuRpcManager", "LevelLoadError", 1, cross_1), DEF("MenuRpcManager", "LevelLoadSuccess", 1, cross_1);
@@ -222,14 +237,18 @@ int main(void) {
 #define OPEN() GAME(MODE, "DidActivate", (void *, bool, bool, bool, BsMethod *), mode, true, true, false, NULL)
 #define LEAVE(removed) GAME(MODE, "DidDeactivate", (void *, bool, bool, BsMethod *), mode, removed, false, NULL)
 #define TASK(cls, name, argc) ((struct task *)CALL_(void *, cls, name, (void *, void *, BsMethod *), user_model, NULL, ANYTHING))
+#define PLUS() TASK("PS4PSPlusHelper", "GetPremiumStatusAsync", 1)
 #define URL(name) game_text(AT(config, "NetworkConfigSO", name, void *))
 #define STATUS_OF(id) CALL_(struct task *, "NetworkPlayerEntitlementChecker", "GetEntitlementStatus", (void *, void *, BsMethod *), checker, game_string(id), ANYTHING)
 #define VALID(cls, name) CALL_(bool, cls, name, (void *, BsMethod *), status, NULL)
 #define LEVEL(id) CALL_(void *, "BeatmapLevelsModel", "GetBeatmapLevel", (void *, void *, BsMethod *), model, game_string(id), NULL)
 
+    AT(mode, MODE, "_joiningLobbyViewController", void *) = game_new("joining");
+
     // Without another server the game is left alone.
+    where.now = STOCK, forgets = true, OPEN(), assert(!provided_times && (void *)asked_online == stock_task), forgets = false, LEAVE(true);
     where.now = STOCK, OPEN();
-    assert(!strcmp(URL("_graphUrl"), "https://stock") && !PROVIDER && (void *)TASK(MODE, "CheckPsPremiumAvailabilityAsync", 1) == stock_task && (void *)TASK("PS4PlatformUserModel", "GetUserInfo", 1) == stock_task);
+    assert(!strcmp(URL("_graphUrl"), "https://stock") && !PROVIDER && (void *)PLUS() == stock_task && (void *)TASK("PS4PlatformUserModel", "GetUserInfo", 1) == stock_task);
     ASK("2.04"), assert(!strcmp(asked_version, "2.04"));
     GAME("ClientCertificateValidator", "ValidateCertificateChainInternal", (void *, void *, void *, void *, BsMethod *), mode, NULL, NULL, NULL, NULL), assert(trusted == 1);
     GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 1, 0, 0, 0 } }, NULL, 3, true, false, NULL), assert(list_mask.part[0] == 1 && !list_mask.part[1] && !list_tab);
@@ -252,8 +271,9 @@ int main(void) {
     AT(user_model, "PlatformAuthenticationTokenProvider", "_userId", void *) = game_string(number);
     who = CALL_(struct task *, "PlatformAuthenticationTokenProvider", "GetAuthenticationToken", (void *, BsMethod *), user_model, ANYTHING);
     assert(!strcmp(who->type, "Task<AuthenticationToken>") && who->value.token.platform == 4 && SAME(who->value.token.user, number) && *game_text(who->value.token.token));
-    assert(TASK(MODE, "CheckPsPremiumAvailabilityAsync", 1)->value.yes && TASK(MODE, "CheckPsMultiplayerAvailabilityAsync", 1)->value.yes);
-    no_tasks = true, assert((void *)TASK(MODE, "CheckPsPremiumAvailabilityAsync", 1) == stock_task), no_tasks = false;
+    assert(!strcmp(PLUS()->type, "Task<GetPremiumStatusResult>") && !PLUS()->value.status && !strcmp(asked_online->type, "Task<OnlineServicesAvailability>") && !asked_online->value.status && provided_times == 1);
+    no_tasks = true, assert((void *)PLUS() == stock_task && (void *)online() == stock_task), no_tasks = false;
+    forgets = true, OPEN(), assert(provided_times == 1 && AT(mode, "HMUI.FlowCoordinator", "_providedMainViewController", void *) == AT(mode, MODE, "_joiningLobbyViewController", void *)), forgets = false;
     ASK("1.40.7_1"), assert(!strcmp(asked_version, "1.40.8"));  // The matchmaker would take it, but not the room.
     ASK("2.04"), assert(!strcmp(asked_version, "1.40.8"));
     GAME("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", (void *, int, BsMethod *), unified, 1, NULL), assert(kind_now == 0);
@@ -327,7 +347,7 @@ int main(void) {
     GAME("MenuRpcManager", "RecommendBeatmap", (void *, void *, BsMethod *), rpc, key, NULL), FLUSH(), assert(!sent_size), custom.now = 1;
 
     // To a song and back, then out; and the player's own server.
-    LEAVE(false), assert(g_inside), LEAVE(true), assert(!g_inside && (void *)TASK("PS4PlatformUserModel", "GetUserInfo", 1) == stock_task);
+    LEAVE(false), assert(g_inside), LEAVE(true), assert(!g_inside && (void *)PLUS() == stock_task && (void *)online() == stock_task && (void *)TASK("PS4PlatformUserModel", "GetUserInfo", 1) == stock_task);
     where.now = OWN_SERVER, OPEN(), assert(!strcmp(URL("_graphUrl"), "https://stock") && !strcmp(URL("_quickPlaySetupUrl"), "https://quick") && AT(config, "NetworkConfigSO", "_maxPartySize", int) == 5 && PROVIDER == stock_task);
 #define OWN "{\"ApiUrl\":\"https://example.org:8989\",\"StatusUri\":\"https://example.org/status\",\"MaxPartySize\":300,\"DisableSsl\":false}"
     write_file(ORB_HOME "/beat-together.json", OWN, strlen(OWN)), LEAVE(true), OPEN();
