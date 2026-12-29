@@ -252,7 +252,7 @@ int main(void) {
     assert(!strcmp(who->type, "Task<AuthenticationToken>") && who->value.token.platform == 4 && SAME(who->value.token.user, number) && *game_text(who->value.token.token));
     assert(TASK(MODE, "CheckPsPremiumAvailabilityAsync", 1)->value.yes && TASK(MODE, "CheckPsMultiplayerAvailabilityAsync", 1)->value.yes);
     no_tasks = true, assert((void *)TASK(MODE, "CheckPsPremiumAvailabilityAsync", 1) == stock_task), no_tasks = false;
-    ASK("1.40.7_1"), assert(!strcmp(asked_version, "1.40.7_1") && !strcmp(g_version, "1.40.7_1")), strcpy(g_version, PLAYS_AS);  // A number that the servers know.
+    ASK("1.40.7_1"), assert(!strcmp(asked_version, "1.40.8"));  // The matchmaker would take it, but not the room.
     ASK("2.04"), assert(!strcmp(asked_version, "1.40.8"));
     GAME("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", (void *, int, BsMethod *), unified, 1, NULL), assert(kind_now == 0);
     GAME("ClientCertificateValidator", "ValidateCertificateChainInternal", (void *, void *, void *, void *, BsMethod *), mode, NULL, NULL, NULL, NULL), assert(trusted == 1);

@@ -20,7 +20,7 @@ ORB_CHOICE(called, "Your name for the others", 0, "The one on your PS4", "Player
 ORB_SWITCH(custom, "Custom songs", true)
 
 enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
-#define PLAYS_AS "1.40.8"  // The version for PC and Quest that speaks the same protocol as 2.04 for PS4. The servers know the protocols by these numbers.
+#define PLAYS_AS "1.40.8"  // The version for PC and Quest that speaks the same protocol as 2.04 for PS4. The servers know the protocols by these numbers, and a room turns away every other 1.40.
 #define MODE "MultiplayerModeSelectionFlowCoordinator"
 #define LISTS "LevelFilteringNavigationController"
 #define KEY "BeatmapKeyNetSerializable"
@@ -148,7 +148,7 @@ static void use_server(void *config) {
 
 // ---------------------------------------------------------------- who plays
 
-// A random number for this profile of the PS4. The server gets it, the other players only a hash of it.
+// A random number for this profile of the PS4. The server gets it and may show it to the other players of a room.
 static const char *own_number(void) {
     static char id[33];
     if (orb->option_read("beat-together-id", id, sizeof(id)) && strlen(id) == 32 && strspn(id, "0123456789abcdef") == 32) return id;
@@ -382,7 +382,6 @@ static void hk_lists(void *self, struct mask packs, void *pack, int category, bo
 static uint8_t g_wait[3 * PART], g_mine[PART];
 static struct out g_send = { g_wait, 0, sizeof(g_wait), false }, g_picked = { g_mine, 0, sizeof(g_mine), false };  // What goes out next; the song I picked.
 static void *g_players;                    // The session that messages belong to.
-static char g_version[32] = PLAYS_AS;
 
 static void pick(void *key) {
     static struct picked p;
@@ -428,7 +427,7 @@ static void hk_unpick(void *self, BsMethod *method) { pick(NULL), o_unpick(self,
 static void tell_who(void) {
     uint8_t room[200];
     struct out part = { room, 0, sizeof(room), false };
-    write_player(&part, g_version), add_part(&g_send, &part);
+    write_player(&part, PLAYS_AS), add_part(&g_send, &part);
 }
 static void heard(const char *message, struct in *content) {
     static struct picked p;
@@ -519,9 +518,9 @@ static void hk_ask(void *self, void *version, int service, void *user, struct so
                    void *ticket, void *placement, BsMethod *method) {
     char own[32];
     if (ours()) {
-        const bool same = ascii(version, own, sizeof(own)) && !strncmp(own, "1.", 2);
-        bs_log("this game calls itself %s, the server hears %s", own[0] ? own : "nothing", same ? own : PLAYS_AS);
-        if (same) strcpy(g_version, own); else version = text(PLAYS_AS);
+        ascii(version, own, sizeof(own));
+        bs_log("this game calls itself %s, the server hears " PLAYS_AS, own[0] ? own : "nothing");
+        version = text(PLAYS_AS);
     }
     o_ask(self, version, service, user, songs, room, platform, account, token, secret, code, times, ticket, placement, method);
 }
