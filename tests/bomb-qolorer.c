@@ -30,11 +30,13 @@ int main(void) {
     il2cpp_class_get_type = il2cpp_type_get_object = identity;
     renderer = obj.alive = array.items[1] = &obj; original = base;
     array.length = 3; colors[0].r = .1f; colors[1].r = .2f;
-    spawn(0); spawn(-1); spawn(5); assert(calls == 3 && !reads);
+    spawn(0); spawn(-1); spawn(6); assert(calls == 3 && !reads);
     spawn(1); assert(writes == 2 && colors[0].r == palette[1].r && colors[1].g == palette[1].g);
     spawn(2); assert(writes == 4 && colors[0].r == palette[2].r);
+    own.now = 0x336699; spawn(5); assert(writes == 6 && colors[0].r == .2f && colors[0].g == .4f && colors[0].b == .6f && colors[0].a == 1);
+    own.now = 0xFFFFFF; spawn(5); assert(writes == 8 && colors[1].b == 1);  // Changed between two songs.
     colors[1].r = .6f;
-    spawn(0); assert(writes == 5 && colors[0].r == .1f && colors[1].r == .6f);
+    spawn(0); assert(writes == 9 && colors[0].r == .1f && colors[1].r == .6f);
     array.length = 33; spawn(3); obj.alive = NULL; spawn(4);
-    assert(calls == 8 && writes == 5);
+    assert(calls == 10 && writes == 9);
 }

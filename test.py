@@ -14,6 +14,16 @@ MAP_MODS = {"noodle-extensions", "chroma", "mapping-extensions"}  # These find t
 PLUGIN = Path(os.environ.get("ORBEATS", ROOT.parent / "Orbeats")) / "plugin"
 
 
+def values_of(kind, rest):
+    """What can be saved for an option: `rest` is what follows its key in the source."""
+    if kind == "COLOR":
+        return [0, 0xFFFFFF, 0x336699]
+    if kind == "NUMBER":
+        _, first, last, step, _ = map(int, re.findall(r", (-?\d+)(?=,)", rest))
+        return range((last - first) // step + 1)
+    return range(2 if kind == "SWITCH" else rest.count('"') // 2 - 1)
+
+
 def game_names():
     have, fields, classes, c, code, at = collections.Counter(), set(), set(), None, collections.defaultdict(set), {}
     for line in (PLUGIN.parent / "private/game-names.txt").read_text(errors="replace").splitlines():
@@ -165,7 +175,7 @@ def main():
             classes |= set(re.findall(r'(?:bs_class\(|orb->class_named\(|\bX\(\w+, )"([A-Z][\w./<>`]+)"\)', code))
             if path.name in NEEDS_GAME | MAP_MODS:
                 continue
-            options[path.name] = [(k, 2 if kind == "SWITCH" else rest.count('"') // 2 - 1) for kind, k, rest in re.findall(r"^ORB_(SWITCH|CHOICE)\((\w+), (.*?)\)$", code, re.M | re.S)]
+            options[path.name] = [(k, values_of(kind, rest)) for kind, k, rest in re.findall(r"^ORB_(SWITCH|CHOICE|NUMBER|COLOR)\((\w+), (.*?)\)$", code, re.M | re.S)]
         if (PLUGIN.parent / "private/game-names.txt").exists():
             have, known, all_classes, twins, code_at = game_names()
             methods, hooks = ({m for m in some if not m[0].startswith("System.Net.")} for some in (methods, hooks))  # The list of names leaves the libraries out.
@@ -185,10 +195,10 @@ def main():
         (root / "data/orbeats/mods/any.prx").touch(), (work / "functions").touch()
         nested = {(c, "Nothing", "0") for c in {c for c, _ in fields} | classes if "/" in c}  # The runner knows a nested class from any line that names it.
         (work / "names").write_text("".join(" ".join(m) + "\n" for m in sorted(methods | nested)))
-        rounds = max(count for all_ in options.values() for _, count in all_)
+        rounds = max(len(values) for all_ in options.values() for _, values in all_)
         for n in range(rounds):  # Every option gets each of its values once.
             for mod, all_ in options.items():
-                (root / f"data/orbeats/chosen/mod-{mod}.txt").write_text("".join(f"{key} {n % count}\n" for key, count in all_))
+                (root / f"data/orbeats/chosen/mod-{mod}.txt").write_text("".join(f"{key} {values[n % len(values)]}\n" for key, values in all_))
             done = subprocess.run([work / "run", PLUGIN / "build/orbeats.elf", root, "shifted", work / "functions", work / "names", *(work / f"{m}.elf" for m in mods if m not in NEEDS_GAME | MAP_MODS)], capture_output=True, text=True)
             log = (root / "data/orbeats/logs/game.txt").read_text()
             assert done.returncode == 0 and "Turned off" not in done.stderr and "no stand-in" not in done.stderr, done.stderr + log

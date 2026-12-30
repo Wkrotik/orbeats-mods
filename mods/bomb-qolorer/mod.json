@@ -1,8 +1,8 @@
 {
   "name": "Bomb Qolorer",
   "author": "TheZipCreator / OrBeats",
-  "version": "1.0.0",
-  "description": "Quest Bomb Qolorer port. Choose Original, Amber, Mint, Violet or Pink for newly spawned bombs. Custom shaders and map colors can override this.",
+  "version": "1.1.0",
+  "description": "Quest Bomb Qolorer port. Choose Amber, Mint, Violet, Pink or any color of your own for newly spawned bombs. Custom shaders and map colors can override this.",
   "license": "GPL-3.0-only",
-  "orbeats": "0.20.0"
+  "orbeats": "0.25.0"
 }

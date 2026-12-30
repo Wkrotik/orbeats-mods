@@ -1,9 +1,12 @@
 // BombNoteControllerInit adapted from FrozenAlex/bomb-qolorer v0.2.1 (TheZipCreator)
 // src/main.cpp f817505803360b56d8b926da8519584e6e33f4fe. SPDX-License-Identifier: GPL-3.0-only
 #include "orbeats_helpers.h"
-ORB_CHOICE(tint, "Bomb color", 0, "Original", "Amber", "Mint", "Violet", "Pink")
+ORB_CHOICE(tint, "Bomb color", 0, "Original", "Amber", "Mint", "Violet", "Pink", "Your own")
+ORB_COLOR(own, "Your own color", 0xFF8800)
+enum { OWN = 5 };
 struct color { float r, g, b, a; };
 static const struct color palette[] = {{0}, {.9f,.38f,.03f,1}, {.05f,.7f,.42f,1}, {.36f,.12f,.85f,1}, {.88f,.09f,.34f,1}};
+static struct color chosen(int choice) { return choice == OWN ? (struct color){ orb_part(&own, 0), orb_part(&own, 1), orb_part(&own, 2), 1 } : palette[choice]; }
 static const char *keys[] = {"_SimpleColor", "_Color"};
 #define METHODS(X) \
     X(renderer, "UnityEngine.Component", "GetComponentInChildren", 2) \
@@ -40,7 +43,7 @@ static void paint(void *material, int index, int choice) {
         slot->before = current;  // Respect changes made by the game or another mod.
         if (!choice) { slot->id = 0; return; }
     }
-    struct color next = choice ? palette[choice] : slot->before;
+    struct color next = choice ? chosen(choice) : slot->before;
     slot->id = choice ? id : 0;
     BS_CODE(m_write, void, void *, int, struct color *)(material, prop, &next, m_write);
     if (choice) BS_CODE(m_read, void, void *, int, struct color *)(material, prop, &slot->applied, m_read);
@@ -49,7 +52,7 @@ static void (*original)(void *, void *, void *, BsMethod *);
 static void init(void *self, void *data, void *spawn, BsMethod *method) {
     original(self, data, spawn, method);
     int choice = tint.now;
-    if ((!choice && !ready) || (unsigned)choice >= sizeof(palette)/sizeof(*palette) || !bs_alive(self)) return;
+    if ((!choice && !ready) || choice < 0 || choice > OWN || !bs_alive(self)) return;
     if (!ready) {
         for (int i = 0; i < 2; ++i) {
             void *key = il2cpp_string_new(keys[i]);
@@ -79,4 +82,4 @@ static bool start(void) {
 #undef X
     return bs_hook("BombNoteController", "Init", 2, (void *)init, (void **)&original);
 }
-ORB_MOD("Bomb Qolorer", start, &tint)
+ORB_MOD("Bomb Qolorer", start, &tint, &own)

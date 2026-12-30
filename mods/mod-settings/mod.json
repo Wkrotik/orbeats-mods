@@ -1,11 +1,11 @@
 {
   "name": "Mod Settings",
   "author": "HyperNfs / OrBeats",
-  "version": "1.0.2",
-  "description": "Adds a Mods page to the left of the main menu in Beat Saber, where you change the options of your mods in the headset. After BeatSaberMarkupLanguage for PC and Quest.",
+  "version": "2.0.0",
+  "description": "Adds a Mods page to the left of the main menu in Beat Saber, where you change the options of your mods in the headset. The same page is next to your songs: press Mods above the modifiers. With switches, sliders and the game's color picker. After BeatSaberMarkupLanguage for PC and Quest.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/monkeymanboy/BeatSaberMarkupLanguage",
-  "orbeats": "0.23.0",
+  "orbeats": "0.25.0",
   "provides": [
     "settings"
   ]
