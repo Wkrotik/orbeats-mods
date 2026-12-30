@@ -16,6 +16,22 @@ struct orb_live {
     unsigned (*works)(void);         // The mods for maps that run, as bits: 1 Noodle Extensions, 2 Mapping Extensions, 4 Chroma.
 };
 
+// Which of the mods in works() a map means. Maps write "Mapping Extensions", "MappingExtensions-Precision Placement" and so on. 0: none of them.
+static inline unsigned orb_map_mod(const char *need) {
+    static const char *const names[] = { "noodleextensions", "mappingextensions", "chroma" };
+    for (unsigned i = 0; i < 3; i++) {
+        const char *want = names[i];
+        for (const char *at = need; *at && *want; at++) {
+            const char c = *at >= 'A' && *at <= 'Z' ? (char)(*at + 32) : *at;
+            if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'))) continue;
+            if (c != *want) break;
+            want++;
+        }
+        if (!*want) return 1u << i;
+    }
+    return 0;
+}
+
 // ---- Song Downloader: gets maps from BeatSaver.
 #define ORB_MAPS_SYMBOL "orbeats_maps_v1"
 #define ORB_MAPS_MARK "orbeats-maps-1"

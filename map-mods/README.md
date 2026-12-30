@@ -7,7 +7,7 @@ contains all of this code: the first one that starts runs it, and the others onl
 
 ## 1.4.5 — rooms with several players
 
-The notes, walls and note movement of the other players in a room belong to the game. The map mods leave them alone (`of_another`, `hk_OtherNotes`) and forget the song when its clock is gone, because a room has no pause menu to end with. BeatTogether does not play maps that require these mods; this is about Chroma maps and about what is left over from the song before. Tested on the PC with stand-ins (`test_room`); not seen on a PS4 yet.
+The notes, walls and note movement of the other players in a room belong to the game. The map mods leave them alone (`of_another`, `hk_OtherNotes`) and forget the song when its clock is gone, because a room has no pause menu to end with. BeatTogether plays maps that require these mods since 1.2.0, when they run. Tested on the PC with stand-ins (`test_room`). On a PS4, a Chroma map ("Spells", `35a0b`) was played in a room with another player on 2026-12-30: all 947 notes matched the file, no errors. Maps that require Noodle Extensions or Mapping Extensions have not been tried in a room yet.
 
 ## 1.4.4 — what is around the player
 

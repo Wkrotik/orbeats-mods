@@ -1,9 +1,9 @@
 {
   "name": "BeatTogether",
   "author": "OrBeats, after the BeatTogether team, EnderdracheLP and Goobwabber",
-  "version": "1.1.0",
-  "description": "Multiplayer with players on PC, Quest and PS4 over the servers of BeatTogether, with custom songs. With Song Downloader, a song that the room picks and that is not on your PS4 comes from BeatSaver by itself. Without it, or when a map needs other mods, you watch that song in Quick Play. Goes online when you open Multiplayer: the server and the other players see your name.",
-  "warning": "Experimental. Rooms with other players work on a PS4, but playing a song together has not been tried there yet.",
+  "version": "1.2.0",
+  "description": "Multiplayer with players on PC, Quest and PS4 over the servers of BeatTogether, with custom songs. With Song Downloader, a song that the room picks and that is not on your PS4 comes from BeatSaver by itself. Maps for Noodle Extensions or Mapping Extensions can be played when you have that mod, as on PC and Quest. Otherwise you watch that song in Quick Play. Goes online when you open Multiplayer: the server and the other players see your name.",
+  "warning": "Experimental. Songs with other players work on a PS4, but maps that need Noodle Extensions or Mapping Extensions have not been tried in a room yet.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/BeatTogether/BeatTogether.Quest",
   "orbeats": "0.23.0"

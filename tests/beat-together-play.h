@@ -250,6 +250,19 @@ static void play_methods(void) {
         wild.style[0].need[0] = wild.style[1].need[0] = "Chroma", wild.style[1].need[1] = "Noodle Extensions";
         n = message(packet, &wild), receive(players, packet, n), assert(other_of(CUSTOM HASH_D)->song.needs_mods == 16), maps_wanted = 0;
         SELECT(CUSTOM HASH_D, 4), assert(!maps_wanted && STATUS_OF(CUSTOM HASH_D)->value.status == 1), WANTED(""), SELECT(CUSTOM HASH_D, 3), assert(maps_wanted == 1 && STATUS_OF(CUSTOM HASH_D)->value.status == 2), WANTED("+" WANTS " ");
+        // With that mod it can be played and fetched, as on PC and Quest. Another mod does not help.
+        {
+            const unsigned before = songs_work;
+#define HASH_Q "EEEEEE0123456789ABCDEF0123456789ABCDEF01"
+            assert(!before && !met("Noodle Extensions") && met("Chroma") && met("") && !met("Vivify") && !met("Noodle"));
+            songs_work = 2, assert(!met("Noodle Extensions") && met("Mapping Extensions") && met("MappingExtensions-Extra Note Angles"));
+            songs_work = 1, assert(met("Noodle Extensions") && !met("Mapping Extensions"));
+            SELECT(HARD, 4), assert(STATUS_OF(HARD)->value.status == 3 && LOADS(HARD, 4) == 1 && NOTES && crossed_status == 3);
+            strcpy(wild.hash, HASH_Q), n = message(packet, &wild), receive(players, packet, n), assert(!other_of(CUSTOM HASH_Q)->song.needs_mods);
+            map_asked[0] = 0, maps_wanted = 0, SELECT(CUSTOM HASH_Q, 4), assert(maps_wanted == 1 && STATUS_OF(CUSTOM HASH_Q)->value.status == 2), WANTED("");
+            songs_work = before, map_asked[0] = 0, SELECT(HARD, 4), assert(STATUS_OF(HARD)->value.status == 1), WANTED("-" WANTS " ");
+            SELECT(CUSTOM HASH_D, 3), WANTED("+" WANTS " "), maps_wanted = 1;
+        }
         // The player does not want it, or the mod does not work.
         fetching.now = 0, SELECT(CUSTOM HASH_D, 3), WANTED("-" WANTS " "), fetching.now = 1, maps_work = false, SELECT(CUSTOM HASH_D, 3), WANTED(""), assert(maps_wanted == 1), SELECT(LOCAL, 4), WANTED("+" WANTS " ");
         g_public = false, now = 100, all_songs[3] = NULL, g_fetch[0] = 0;

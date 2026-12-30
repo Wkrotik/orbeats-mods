@@ -14,7 +14,7 @@ static const char *here(const char *level) {
     const struct own_song *s = hash_of_id(hash, level) ? song_of(NULL, hash) : NULL;
     return s ? s->level : level;
 }
-// Whether it can be here soon. Whoever picked the song has said which difficulties need a mod: those are only watched, also when the song is here.
+// Whether it can be here soon. Whoever picked the song has said what each difficulty requires. Without that mod it is only watched.
 static bool can_fetch(const char *level, const struct chart *which) {
     char hash[HASH + 1];
     struct orb_map map;

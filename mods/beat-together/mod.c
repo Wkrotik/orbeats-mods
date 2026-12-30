@@ -14,6 +14,12 @@
 #include "orbeats_helpers.h"
 #include "orbeats_live.h"
 #include "../songcore/details.h"
+// What a chart requires is met when that mod runs, as in MultiplayerCore (MpEntitlementChecker and MpLevelLoader). Chroma only changes how a map looks.
+static const struct orb_live *g_live;
+static bool met(const char *need) {
+    const unsigned mod = orb_map_mod(need);
+    return !need[0] || mod == 4 || (g_live && g_live->works() & mod);
+}
 #include "packets.h"
 
 ORB_CHOICE(where, "Server", 0, "BeatTogether", "Your own", "None: the game's own")
@@ -352,17 +358,17 @@ static int charts_of(void *song) {
     }
     return n;
 }
-static bool needs_nothing(const char *level, const struct chart *c) {  // What Noodle Extensions and the like do in a room with several players is not known yet.
+static bool all_met(const char *level, const struct chart *c) {
     const struct details *d = details_of(level);
     const struct diff *of = diff_of(d, c->mode, c->difficulty);
-    for (int k = 0; of && k < of->count; k++) if (d->line[of->first + k].kind == REQUIREMENT && strcmp(d->line[of->first + k].text, "Chroma")) return false;
+    for (int k = 0; of && k < of->count; k++) if (d->line[of->first + k].kind == REQUIREMENT && !met(d->line[of->first + k].text)) return false;
     return true;
 }
 // NULL instead of a chart: whether any of them can be played. A song can come up before the room has decided on one.
 static bool can_play(const char *level, const struct chart *which) {
     void *model = songs_on() && song_of(level, NULL) ? songs_model() : NULL, *song = model ? o_level(model, text(level), m_level_of) : NULL;
     for (int i = song ? charts_of(song) : 0; i--;)
-        if ((!which || (which->difficulty == g_chart[i].difficulty && !strcmp(which->mode, g_chart[i].mode))) && needs_nothing(level, &g_chart[i])) return true;
+        if ((!which || (which->difficulty == g_chart[i].difficulty && !strcmp(which->mode, g_chart[i].mode))) && all_met(level, &g_chart[i])) return true;
     return false;
 }
 static struct { char level[80]; struct chart chart; } g_room;  // What the room is going to play.
@@ -855,7 +861,7 @@ static bool start(void) {
     CLASSES(X) PLAY_CLASSES(X) CROWD_CLASSES(X)
 #undef X
     if (!ok) return false;
-    g_maps = orb_from_other(ORB_MAPS_SYMBOL, ORB_MAPS_MARK);
+    g_maps = orb_from_other(ORB_MAPS_SYMBOL, ORB_MAPS_MARK), g_live = orb_from_other(ORB_LIVE_SYMBOL, ORB_LIVE_MARK);
     bs_log(g_maps ? "songs that are not here come from BeatSaver" : "songs that are not here are only watched: Song Downloader is not installed");
 #define ON(id) (void *)hk_##id, (void **)&o_##id
     // Without one of these a room still works.

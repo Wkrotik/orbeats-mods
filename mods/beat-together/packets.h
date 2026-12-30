@@ -91,7 +91,7 @@ struct picked {
     char hash[HASH + 1], name[128], sub[96], artist[96], mapper[96], mode[48];
     float bpm, duration;
     uint32_t difficulty;
-    unsigned needs_mods;  // Of a song that was read: a bit for each difficulty that asks for a mod, other than Chroma.
+    unsigned needs_mods;  // Of a song that was read: a bit for each difficulty that requires a mod that does not run here.
     int styles, people;
     struct { uint8_t difficulty; int needs; const char *need[NEEDS]; } style[STYLES];  // Every difficulty of this mode, and what each one requires.
     struct { const char *role, *name; } person[PEOPLE];
@@ -124,7 +124,7 @@ static bool read_picked(struct in *i, struct picked *p) {  // Only what can be s
         for (int n = get_byte(&more); n > 0 && !more.bad; n--) {
             char need[32];
             get_text(&more, need, sizeof(need));
-            if (!more.bad && difficulty < 8 && need[0] && strcmp(need, "Chroma")) p->needs_mods |= 1u << difficulty;
+            if (!more.bad && difficulty < 8 && !met(need)) p->needs_mods |= 1u << difficulty;
         }
     }
     return strlen(hash) == HASH && hash_copy(p->hash, hash);
