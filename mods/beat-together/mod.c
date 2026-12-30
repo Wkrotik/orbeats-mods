@@ -12,6 +12,7 @@
 #include <orbis/libkernel.h>
 #include <stdlib.h>
 #include "orbeats_helpers.h"
+#include "orbeats_live.h"
 #include "../songcore/details.h"
 #include "packets.h"
 
@@ -19,7 +20,7 @@ ORB_CHOICE(where, "Server", 0, "BeatTogether", "Your own", "None: the game's own
 ORB_CHOICE(called, "Your name for the others", 0, "The one on your PS4", "Player and a number")
 ORB_SWITCH(custom, "Custom songs", true)
 
-enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 48, CHARTS = 40, NOT_OWNED = 1, OK = 3 };  // The last two: the game's answers to "do you have this song?".
+enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 48, CHARTS = 40, NOT_OWNED = 1, NOT_LOADED, OK };  // The last three: the game's answers to "do you have this song?".
 #define PLAYS_AS "1.40.8"  // The version for PC and Quest that speaks the same protocol as 2.04 for PS4. The servers know the protocols by these numbers, and a room turns away every other 1.40.
 #define MODE "MultiplayerModeSelectionFlowCoordinator"
 #define LISTS "LevelFilteringNavigationController"
@@ -288,7 +289,7 @@ static bool read_hash(struct own_song *s) {
     for (int i = 0; i < 8; i++) stored |= (uint64_t)raw[SUM + i] << 8 * i;
     return sum == stored && hash_copy(s->hash, (const char *)raw + AT);
 }
-static void find_songs(void) {  // Once: songs can't change while the game runs.
+static void find_songs(void) {
     static char names[4096];
     static const char ending[] = "-score-source.bin";
     if (g_songs >= 0) return;
@@ -489,10 +490,13 @@ static void *hk_level(void *self, void *id, BsMethod *method) {
     return stand_in(name);
 }
 
+#include "fetch.h"
+
 // ---- "Do you have this song?"
 static struct { uint64_t who; int status; } g_known[512];  // What the others have answered, and the game itself about its own songs.
 static uint64_t mark(const char *user, const char *level) {
     uint64_t sum = 14695981039346656037ull;
+    level = here(level);  // A song can have come since.
     for (; *user; user++) sum = (sum ^ (uint8_t)*user) * 1099511628211ull;
     for (sum *= 31; *level; level++) sum = (sum ^ (uint8_t)*level) * 1099511628211ull;
     return sum;
@@ -512,8 +516,10 @@ static void note_status(const char *user, const char *level, int status) {
 }
 static int answer_for(const char *level, int status) {
     char hash[HASH + 1];
+    level = here(level);
     if (!own_level(level) && !hash_of_id(hash, level) && !other_of(level)) return status;  // The game knows its own songs best.
-    return can_play(level, !strcmp(g_room.level, level) ? &g_room.chart : NULL) ? OK : NOT_OWNED;
+    const struct chart *chart = !strcmp(g_room.level, level) ? &g_room.chart : NULL;
+    return can_play(level, chart) ? OK : can_fetch(level, chart) ? NOT_LOADED : NOT_OWNED;
 }
 static void *(*o_entitled)(void *, void *, BsMethod *);
 static void *hk_entitled(void *self, void *id, BsMethod *method) {
@@ -524,8 +530,8 @@ static void *hk_entitled(void *self, void *id, BsMethod *method) {
     return task ? task : o_entitled(self, id, method);
 }
 
-// Quick Play is with strangers, and a song that one player can't play holds up everyone. PC and Quest download it. The PS4 can't, so it only watches that song and
-// takes part again in the next one that is here. In a room of friends the game says who doesn't have the song, so that they can take another one.
+// Quick Play is with strangers, and a song that one player can't play holds up everyone. When it can't be downloaded in time either, the PS4 only watches that song and
+// takes part again in the next one. In a room of friends the game says who doesn't have the song, so that they can take another one.
 static bool g_public, g_missing, g_sits;  // A room of strangers; its song is not here; the player would like to play.
 static void *g_session;
 static void (*o_state)(void *, void *, bool, BsMethod *);
@@ -570,7 +576,7 @@ static void hk_answer(void *self, void *level, int status, BsMethod *method) {
     CAME(ANSWER);
     if (ours() && ascii(level, what, sizeof(what))) {
         note_status("", what, status = answer_for(what, status));
-        if (g_public && !strcmp(what, g_room.level)) sit(status != OK);
+        if (g_public && !strcmp(here(what), g_room.level)) sit(status == NOT_OWNED);
     }
     o_answer(self, outside(level), status, method);
 }
@@ -582,8 +588,8 @@ static void hk_selected(void *self, void *user, void *key, BsMethod *method) {
     CAME(SELECTED), g_rpc = self, BS_KEEP(g_rpc);
     if (ours() && key && ascii(BS_FIELD(void *, key, f_key_level), g_room.level, sizeof(g_room.level))) {
         ascii(BS_FIELD(void *, key, f_key_mode), g_room.chart.mode, sizeof(g_room.chart.mode)), g_room.chart.difficulty = BS_FIELD(int, key, f_key_difficulty);
-        const int status = status_of("", g_room.level);
-        sit(g_public && answer_for(g_room.level, status ? status : OK) != OK);
+        const int before = status_of("", g_room.level), status = answer_for(g_room.level, before ? before : OK);
+        sit(status == NOT_LOADED ? !fetch(g_room.level, &g_room.chart) && g_public : g_public && status != OK);
     }
     o_selected(self, user, key, method);
 }
@@ -716,7 +722,7 @@ static void hk_open(void *self, bool first, bool added, bool enabling, BsMethod 
     if (added && config && BS_FIELD(void *, config, 0) == k_config) {
         const int before = g_used;
         use_server(config), g_inside = true, g_said = false, g_model = NULL, g_ways = 0;
-        if (ours()) find_songs();
+        if (ours()) find_songs(), find_new_songs();
         // The game asked PSN who plays when it started, or will not ask again. It gets a new answer now.
         void *unified = BS_FIELD(void *, self, f_unified), *model = (ours() || before != g_used) && unified ? BS_FIELD(void *, unified, f_gamelift) : NULL, *thrown = NULL;
         BsClass *type = model ? BS_FIELD(void *, model, 0) : NULL;
@@ -737,7 +743,7 @@ static void hk_leave(void *self, bool removed, bool disabling, BsMethod *method)
     o_leave(self, removed, disabling, method);
     if (!removed || !g_inside) return;
     if (ours() && g_session) log_ways();
-    sit(false), forget_all(), g_inside = g_public = false, g_players = g_session = NULL, g_send.n = 0, g_picked.n = 0;
+    sit(false), forget_all(), g_fetch[0] = 0, g_inside = g_public = false, g_players = g_session = NULL, g_send.n = 0, g_picked.n = 0;
 }
 static bool (*o_status_valid)(void *, BsMethod *), (*o_quick_valid)(void *, BsMethod *);
 static bool hk_status_valid(void *self, BsMethod *method) { return g_new_status ? g_new_status = false : o_status_valid(self, method); }
@@ -849,6 +855,8 @@ static bool start(void) {
     CLASSES(X) PLAY_CLASSES(X) CROWD_CLASSES(X)
 #undef X
     if (!ok) return false;
+    g_maps = orb_from_other(ORB_MAPS_SYMBOL, ORB_MAPS_MARK);
+    bs_log(g_maps ? "songs that are not here come from BeatSaver" : "songs that are not here are only watched: Song Downloader is not installed");
 #define ON(id) (void *)hk_##id, (void **)&o_##id
     // Without one of these a room still works.
     (void)bs_hook("System.Net.Http.StringContent", ".ctor", 3, ON(content)),
@@ -916,4 +924,4 @@ static bool start(void) {
            bs_hook(LOADER, "Tick", 0, ON(tick)) &&
            bs_hook("MenuTransitionsHelper", "StartMultiplayerLevel", 14, ON(play));
 }
-ORB_MOD("BeatTogether", start, &where, &called, &custom)
+ORB_MOD("BeatTogether", start, &where, &called, &custom, &fetching)

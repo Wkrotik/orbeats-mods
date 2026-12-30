@@ -6,8 +6,31 @@
 #undef ORB_UNLOADED  // SongCore has its own.
 #include "../mods/songcore/mod.c"
 void songs_early(void (*log)(const char *line)) { (void)log; }
-void songs_loaded(void *model, unsigned works) { (void)model, (void)works; }
+static int lists;
+void songs_loaded(void *model, unsigned works) { assert(model && works == 5), lists++; }
 void songs_remove(void) { }
+static bool changed, in_tab;
+bool songs_changed(void) { return changed; }
+bool songs_has(const char *level) { return level[0]; }
+bool songs_in_tab(void) { return in_tab; }
+
+// The game loads its list of songs again, and the menu with the tabs asks for the songs of the tab.
+static void *the_model, *menus;
+static int updates;
+static void reload(void *model) { assert(model == the_model && orbeats_live_songs_v1.times()), orbeats_songs_v1.loaded(model, 5); }
+static void update_menu(void *menu) { assert(lists == 2 && !AT(menu, SONG_MENU, "_customLevelPacks", void *)), updates++; }
+static void *every_menu(void *type) { return type == game_class(SONG_MENU) ? menus : menu_materials(type); }
+static void added_while_running(void) {
+    const struct orb_live *live = &orbeats_live_songs_v1;
+    the_model = game_new("BeatmapLevelsModel"), menus = game_array(NULL, 2);
+    for (int i = 0; i < 2; i++) ITEM(menus, i, void *) = game_new(SONG_MENU), AT(ITEM(menus, i, void *), SONG_MENU, "_customLevelPacks", void *) = the_model;
+    ((struct object *)ITEM(menus, 1, void *))->alive = NULL;  // One that the game has destroyed.
+    changed = true, assert(!strcmp(live->mark, ORB_LIVE_MARK) && !live->refresh() && !live->times());  // The game has not loaded its list yet.
+    orbeats_songs_v1.loaded(the_model, 5), assert(lists == 1 && live->works() == 5 && game_kept(the_model));
+    changed = false, assert(!live->refresh() && lists == 1 && !live->times());  // Nothing new, or it can't be read.
+    changed = in_tab = true, assert(live->refresh() && lists == 2 && updates == 1 && live->times() == 1 && AT(ITEM(menus, 1, void *), SONG_MENU, "_customLevelPacks", void *) == the_model);
+    lists = 1, in_tab = false, assert(live->refresh() && lists == 2 && updates == 1 && live->times() == 2);  // Without the tab there is nothing to ask for.
+}
 
 struct fit { bool wrap, fit; float min, max; int cut; void *from; struct pair a, b; };
 static struct fit fits[8];
@@ -31,7 +54,9 @@ int main(void) {
     DEF("TMPro.TMP_Text", "set_enableWordWrapping", 1, wrap), DEF("TMPro.TMP_Text", "set_enableAutoSizing", 1, fitted), DEF("TMPro.TMP_Text", "set_fontSizeMin", 1, smallest), DEF("TMPro.TMP_Text", "set_fontSizeMax", 1, biggest);
     DEF("TMPro.TMP_Text", "set_overflowMode", 1, cut), DEF("UnityEngine.RectTransform", "set_anchorMin", 1, corner_a), DEF("UnityEngine.RectTransform", "set_anchorMax", 1, corner_b);
     DEF("UnityEngine.Transform", "set_localScale_Injected", 1, scaled), DEF("UnityEngine.UI.Button", "OnPointerClick", 1, click), DEF("UnityEngine.Transform", "get_parent", 0, game_same);
-    assert(start() && g_has_list && g_names);
+    DEF("BeatmapLevelsModel", "ReloadAllBeatmapLevelPacks", 0, reload), DEF(SONG_MENU, "UpdateCustomSongs", 0, update_menu), DEF("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, every_menu);
+    assert(start() && g_has_list && g_names && g_live);
+    added_while_running();
 
     // Right of Play, which ends at 24. The page is 70 wide, and what is outside of it can't be pressed. The heart stays where the game has it.
     void *view = game_new(VIEW), *practice = game_new("menu"), *heart = game_new("menu"), *bar = game_new("LevelBar");

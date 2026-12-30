@@ -1,7 +1,9 @@
 // The songs that the app has installed, and what BeatSaver and the map say about each one: the map-info.json next to it. For a thread beside the game.
+// Songs can also come while the game runs, from Song Downloader. When songs_came() says so, each_new_song() has the ones that were not there before.
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include "orbeats_helpers.h"
+#include "orbeats_live.h"
 #ifndef JSON_NODES
 #define JSON_NODES 16384
 #endif
@@ -30,8 +32,9 @@ static bool read_info(const char *level, char *text, int64_t *written) {
             if (info[at] == (int64_t)size) { *written = info[at - 4]; break; }
     return size < MOST_INFO - 1;
 }
-// Calls `use` for each song, sorted by its level ID. info: NULL without a readable map-info.json. Returns how many there are.
-static int each_song(void (*use)(int i, const char *level, struct json *info, int64_t written)) {
+// Calls `use` for each song that is not `known`, sorted by its level ID and numbered from `first`. info: NULL without a readable map-info.json. Returns the number
+// behind the last one. Only one thread at a time.
+static int each_new_song(int first, bool (*known)(const char *level), void (*use)(int i, const char *level, struct json *info, int64_t written)) {
     static char names[4096], level[MOST_SONGS][LEVEL_ID + 1];
     static const char ending[] = "-media";
     int count = 0, got;
@@ -41,8 +44,9 @@ static int each_song(void (*use)(int i, const char *level, struct json *info, in
             const int step = *(uint16_t *)(names + at + 4), length = *(uint8_t *)(names + at + 7), id = length - (int)sizeof(ending) + 1;
             const char *name = names + at + 8;
             at += step ? step : got;
-            if (id != LEVEL_ID || strncmp(name, "bsd_additive_", 13) || memcmp(name + id, ending, sizeof(ending) - 1) || count == MOST_SONGS) continue;
-            memcpy(level[count], name, LEVEL_ID), level[count++][LEVEL_ID] = 0;
+            if (id != LEVEL_ID || strncmp(name, "bsd_additive_", 13) || memcmp(name + id, ending, sizeof(ending) - 1) || first + count == MOST_SONGS) continue;
+            memcpy(level[count], name, LEVEL_ID), level[count][LEVEL_ID] = 0;
+            count += !known || !known(level[count]);
         }
     if (fd >= 0) sceKernelClose(fd);
     qsort(level, (size_t)count, sizeof(*level), (int (*)(const void *, const void *))strcmp);
@@ -51,9 +55,10 @@ static int each_song(void (*use)(int i, const char *level, struct json *info, in
     for (int i = 0; i < count; i++) {
         int64_t written = 0;
         const bool read = text && read_info(level[i], text, &written);
-        use(i, level[i], read ? json_parse(&g_json, text) : NULL, written);
+        use(first + i, level[i], read ? json_parse(&g_json, text) : NULL, written);
     }
     if (text) sceKernelMunmap(text, MOST_INFO);
-    return count;
+    return first + count;
 }
+static int each_song(void (*use)(int i, const char *level, struct json *info, int64_t written)) { return each_new_song(0, NULL, use); }
 #pragma clang diagnostic pop

@@ -18,6 +18,24 @@ static void stock_tick(void *self) {
     struct task *task = AT(self, LOADER, "_getBeatmapLevelResultTask", void *);
     if (*step == 1) *step = 2, AT(self, LOADER, "_beatmapLevelData", void *) = task && task->type && !strcmp(task->type, "Task<LoadBeatmapLevelDataResult>") ? (assert(task->value.loaded.error && !task->value.loaded.notes), NULL) : real_notes;
 }
+// Song Downloader, with one map at a time.
+#include "live.h"
+static struct orb_map map_now;
+static char map_asked[41];
+static int maps_wanted;
+static bool maps_work, maps_full;
+static bool maps_ready(void) { return maps_work; }
+static bool maps_want(const char *hash) {
+    assert(maps_work && strlen(hash) == 40), maps_wanted++;
+    if (maps_full) return false;
+    if (strcmp(map_asked, hash) || (map_now.step == ORB_MAP_FAILED && map_now.again)) strcpy(map_asked, hash), memset(&map_now, 0, sizeof(map_now)), map_now.step = ORB_MAP_WAITING;
+    return map_now.step != ORB_MAP_FAILED;
+}
+static bool maps_map(const char *hash, struct orb_map *out) { return map_asked[0] && !strcmp(hash, map_asked) ? *out = map_now, true : false; }
+static const struct orb_maps maps_fake = { ORB_MAPS_MARK, maps_ready, maps_want, maps_map };
+static void *maps_symbol(int module, const char *name) { return module == 5 && !strcmp(name, ORB_MAPS_SYMBOL) ? (void *)&maps_fake : live_symbol(module, name); }
+static void *loads(void *self, void *setup) { assert(self && setup); return game_new("task"); }
+
 static int64_t now;
 static int64_t sync_time(void *self) { assert(self); return now; }
 static struct { void *level, *notes; int calls; } played;
@@ -102,7 +120,7 @@ static void stock_pose(void *self, struct turn4 turn, struct place3 head, struct
 }
 static struct place3 near_head(void *self, struct place3 hand, struct place3 head) { assert(self && head.x == 40 && head.y == 2 && head.z == 30); if (hand.x > head.x + 1) hand.x = head.x + 1; return hand; }
 static void play_methods(void) {
-    DEF("BeatmapLevel", "GetBeatmapKeys", 0, count_charts), DEF(SESSION_MANAGER, "LocalPlayerHasState", 1, i_have), DEF(PLAYER, "HasState", 1, player_has), DEF(LOADER, "Tick", 0, stock_tick), DEF(SESSION_MANAGER, "get_syncTime", 0, sync_time);
+    DEF("BeatmapLevel", "GetBeatmapKeys", 0, count_charts), DEF(SESSION_MANAGER, "LocalPlayerHasState", 1, i_have), DEF(PLAYER, "HasState", 1, player_has), DEF(LOADER, "Tick", 0, stock_tick), DEF(LOADER, "LoadBeatmapLevelDataAsync", 1, loads), DEF(SESSION_MANAGER, "get_syncTime", 0, sync_time);
     DEF("MenuTransitionsHelper", "StartMultiplayerLevel", 14, stock_play), DEF("MultiplayerLevelFinishedController", "HandleRpcLevelFinished", 2, stock_finished), DEF("MultiplayerLevelCompletionResults", "get_hasAnyResults", 0, any_results);
     DEF(LOBBY_STATE, "HandleMenuRpcManagerCancelledLevelStart", 1, stock_cancelled), DEF(LOBBY_FLOW, "HandleServerPlayerListViewControllerSelectSuggestedBeatmap", 1, stock_suggested), DEF("LobbyPlayersDataModel", "SetLocalPlayerBeatmapLevel", 1, publish);
     DEF(SETUP_VIEW, "SetStartGameEnabled", 1, lock_start), DEF(SETUP_VIEW, "SetPlayersMissingLevelText", 1, stock_missing), DEF("MultiplayerUnavailableReasonMethods", "TryGetMultiplayerUnavailableReason", 2, stock_unavailable);
@@ -184,9 +202,59 @@ static void play_methods(void) {
         // Strangers in the middle of a countdown: nobody said which song was picked.
         states[0] = 0, g_public = true, assert(LOADS(LOCAL, 4) == 1), WANTED(""), assert(LOADS(CUSTOM HASH_C, 2) == 1), WANTED("-" WANTS " "), assert(LOADS(CUSTOM HASH_C, 2) == 1), WANTED(""), assert(LOADS(LOCAL, 4) == 1), WANTED("+" WANTS " "), g_public = false, assert(LOADS(CUSTOM HASH_C, 2) == 1), WANTED("");
 
-        // The start. The game must get a song with this chart in every case.
 #define PLAYS(id, hard, notes) (played.calls = 0, GAME("MenuTransitionsHelper", "StartMultiplayerLevel", (void *, void *, struct key *, void *, void *, void *, void *, void *, void *, void *, bool, void *, void *, void *, void *, BsMethod *), NUMBER(1), NUMBER(2), \
         &(struct key){ standard, hard, game_string(id) }, find_level(model, game_string(id)), notes, NUMBER(3), NUMBER(4), NUMBER(5), NULL, NUMBER(6), true, NUMBER(7), NUMBER(8), NUMBER(9), NUMBER(10), ANYTHING), played.calls)
+        // With Song Downloader: a song that is not here is on its way as soon as the room picks it. The room hears "not yet" (2), and the player takes part.
+#define NEW "bsd_additive_00000000000000000000000c"
+#define HASH_N "ABCDEF0123456789ABCDEF0123456789ABCDEF01"
+#define COMES(level, hash, index) (song_file(level, hash, false), all_songs[index] = new_level_of_game(level, "New"), songs_added++, map_now.step = ORB_MAP_READY)
+        AT(loader, LOADER, "_startTime", int64_t) = 1000, now = 500, g_public = maps_work = true, states[0] = 0;
+        ARRIVES(CUSTOM HASH_N), assert(STATUS_OF(CUSTOM HASH_N)->value.status == 2 && !maps_wanted);  // Asking is not picking.
+        SELECT(CUSTOM HASH_N, 4), assert(maps_wanted == 1 && !strcmp(map_asked, HASH_N)), ANSWER(CUSTOM HASH_N, 1), assert(crossed_status == 2), WANTED("");
+        map_now.step = ORB_MAP_LOADING, STEP = 0, assert(TICK() == 1 && !crossed[0]);
+        memset(entries, 0, sizeof(entries)), COMES(NEW, HASH_N, 3), TICK(), assert(crossed_status == 3 && !strcmp(crossed, CUSTOM HASH_N) && !strcmp(g_room.level, NEW) && entries_of(by_id) > 0), WANTED("");  // The stand-ins are in the new list, too.
+        assert(TICK() == 1 && !crossed[0] && STATUS_OF(CUSTOM HASH_N)->value.status == 3 && STATUS_OF(NEW)->value.status == 3 && SAME(inside(game_string(CUSTOM HASH_N)), NEW) && maps_wanted == 1);
+        SELECT(CUSTOM HASH_N, 4), assert(maps_wanted == 1), WANTED("");
+        SAYS("a", CUSTOM HASH_N, 3), SAYS("c", NEW, 3), assert(status_of("a", NEW) == 3 && status_of("c", CUSTOM HASH_N) == 3);
+        // The game can still know it by its other ID.
+        assert(PLAYS(CUSTOM HASH_N, 4, real_notes) == 1 && played.level == all_songs[3] && played.notes == real_notes), WANTED("");
+
+        // It comes during the countdown, or while the others wait. The game says that it still loads, once.
+#define NEXT "bsd_additive_00000000000000000000000d"
+#define HASH_M "BBBBBB0123456789ABCDEF0123456789ABCDEF01"
+        ARRIVES(CUSTOM HASH_M), AT(loader, LOADER, "stillDownloadingSongEvent", void *) = still_loads = game_new("Action"), AT(loader, LOADER, "_stillDownloadingCalled", bool) = false;
+        SELECT(CUSTOM HASH_M, 4), assert(maps_wanted == 2 && !LOADS(CUSTOM HASH_M, 4) && STEP == 1 && !still_said), now = 1001, assert(!TICK() && still_said == 1 && !TICK() && still_said == 1 && !crossed[0]);
+        now = 20000, map_now.step = ORB_MAP_CONVERTING, assert(!TICK()), COMES(NEXT, HASH_M, 4), assert(TICK() == 1 && STEP == 2 && NOTES == real_notes && SAME(k->level, NEXT) && crossed_status == 3 && !strcmp(crossed, CUSTOM HASH_M)), WANTED("");
+
+        // Too slow: the player watches before the server throws them out. Also among friends.
+        all_songs[4] = NULL, map_asked[0] = 0;
+#define HASH_S "CCCCCC0123456789ABCDEF0123456789ABCDEF01"
+        for (int friends = 0; friends < 2; friends++) {
+            g_public = !friends, ARRIVES(CUSTOM HASH_S), now = 0, SELECT(CUSTOM HASH_S, 4), WANTED(""), assert(!LOADS(CUSTOM HASH_S, 4)), now = 21000, assert(!TICK()), WANTED("");
+            now = 21001, assert(TICK() == 1 && STEP == 2 && !NOTES && crossed_status == 1 && strstr(game_log, "takes too long")), WANTED("-" WANTS " "), SELECT(LOCAL, 4), WANTED("+" WANTS " ");
+        }
+        // It fails, before the start and during it. What may work later is asked for again when the room picks it again, but not in every frame.
+        g_public = true, now = 0, SELECT(CUSTOM HASH_S, 4), map_now.step = ORB_MAP_FAILED, map_now.again = true, strcpy(map_now.why, "No."), STEP = 0, TICK(), assert(crossed_status == 1 && strstr(game_log, "does not come: No.")), WANTED("-" WANTS " ");
+        maps_wanted = 0, SELECT(CUSTOM HASH_S, 4), assert(maps_wanted == 1 && map_now.step == ORB_MAP_WAITING), WANTED("+" WANTS " "), assert(!LOADS(CUSTOM HASH_S, 4)), maps_wanted = 0;
+        map_now.step = ORB_MAP_FAILED, map_now.again = false, assert(TICK() == 1 && !NOTES && crossed_status == 1 && !maps_wanted), WANTED("-" WANTS " "), assert(STATUS_OF(CUSTOM HASH_S)->value.status == 1);
+        SELECT(CUSTOM HASH_S, 4), assert(!maps_wanted), WANTED("");
+        // Saved, but the game does not show it.
+        map_now = (struct orb_map){ .step = ORB_MAP_READY }, assert(LOADS(CUSTOM HASH_S, 4) == 1 && !NOTES && crossed_status == 1), WANTED("");
+        // No room for one more.
+        map_asked[0] = 0, maps_full = true, SELECT(CUSTOM HASH_S, 4), WANTED(""), assert(LOADS(CUSTOM HASH_S, 4) == 1 && !NOTES && crossed_status == 1), maps_full = false;
+
+        // Whoever picked it says that this difficulty needs a mod. The other one does not.
+#define HASH_D "DDDDDD0123456789ABCDEF0123456789ABCDEF01"
+        static struct picked wild;
+        strcpy(wild.hash, HASH_D), strcpy(wild.name, "Wild"), strcpy(wild.mode, "Standard"), wild.styles = 2, wild.style[0].difficulty = 3, wild.style[1].difficulty = 4, wild.style[0].needs = 1, wild.style[1].needs = 2;
+        wild.style[0].need[0] = wild.style[1].need[0] = "Chroma", wild.style[1].need[1] = "Noodle Extensions";
+        n = message(packet, &wild), receive(players, packet, n), assert(other_of(CUSTOM HASH_D)->song.needs_mods == 16), maps_wanted = 0;
+        SELECT(CUSTOM HASH_D, 4), assert(!maps_wanted && STATUS_OF(CUSTOM HASH_D)->value.status == 1), WANTED(""), SELECT(CUSTOM HASH_D, 3), assert(maps_wanted == 1 && STATUS_OF(CUSTOM HASH_D)->value.status == 2), WANTED("+" WANTS " ");
+        // The player does not want it, or the mod does not work.
+        fetching.now = 0, SELECT(CUSTOM HASH_D, 3), WANTED("-" WANTS " "), fetching.now = 1, maps_work = false, SELECT(CUSTOM HASH_D, 3), WANTED(""), assert(maps_wanted == 1), SELECT(LOCAL, 4), WANTED("+" WANTS " ");
+        g_public = false, now = 100, all_songs[3] = NULL, g_fetch[0] = 0;
+
+        // The start. The game must get a song with this chart in every case.
         assert(PLAYS(LOCAL, 4, real_notes) == 1 && played.level == all_songs[0] && played.notes == real_notes);
         void *charts = AT(all_songs[0], "BeatmapLevel", "_beatmapKeysCache", void *);
         assert(PLAYS(LOCAL, 1, real_notes) == 1 && played.level != all_songs[0] && !played.notes && SAME(AT(played.level, "BeatmapLevel", "songName", void *), "Song") && AT(all_songs[0], "BeatmapLevel", "_beatmapKeysCache", void *) == charts && BS_FIELD(uint64_t, charts, 0x18) == 2);

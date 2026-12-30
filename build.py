@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Builds the mods and writes index.json, which the OrBeats app reads: `python3 build.py`, or `python3 build.py --check` to only compare.
 
-ORBEATS_SDK is the folder of the OpenOrbis toolchain. Without it, the one of an OrBeats checkout next to this folder is used.
+ORBEATS is a checkout of OrBeats, whose code for maps is used by Song Downloader. Without it, the one next to this folder is taken.
+ORBEATS_SDK is the folder of the OpenOrbis toolchain. Without it, the one in that checkout is used.
 A file in dist/ is never changed once its version is out: raise the version in mod.json for every change.
 """
 import hashlib, json, os, re, subprocess, sys, tempfile
@@ -9,8 +10,53 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-SDK = Path(os.environ.get("ORBEATS_SDK", ROOT.parent / "Orbeats/.tools/openorbis/OpenOrbis/PS4Toolchain"))
+ORBEATS = Path(os.environ.get("ORBEATS", ROOT.parent / "Orbeats")).resolve()
+SDK = Path(os.environ.get("ORBEATS_SDK", ORBEATS / ".tools/openorbis/OpenOrbis/PS4Toolchain"))
 NEEDS = "0.10.0"  # The first OrBeats that understands sdk/orbeats_mod.h.
+
+
+# From OrBeats Manager, so that a map becomes the same files as there.
+CONVERTER = """adapt audio beatsaver bundle charts check clock home http image importer json library map_mods mods parallel plugin_list rules settings song_details util""".split()
+# The number functions of the toolkit's C library, which the Manager uses as well. The rest of that library must not run inside a game: it has its own idea of threads.
+NUMBERS = """snprintf vsnprintf vfprintf fwrite __towrite sscanf vsscanf vfscanf __toread __uflow shgetc floatscan intscan strtod strtol atoi isdigit islower isspace isxdigit tolower strchrnul strcspn
+    strpbrk qsort __fpclassifyl __signbitl copysignl fabs fabsl floor fmod fmodl frexpl ldexp scalbn scalbnl roundf lroundf sin cos __sin __cos __rem_pio2 __rem_pio2_large exp exp_data log log_data pow pow_data
+    __math_divzero __math_invalid __math_oflow __math_uflow __math_xflow""".split()
+
+
+def number_objects(work):
+    """The files in lib/libc.a, which is a Unix archive: a header of 60 bytes before each, and long names in a table."""
+    data, at, names, found = (SDK / "lib/libc.a").read_bytes(), 8, b"", {}
+    while at + 60 <= len(data):
+        name, size = data[at:at + 16].strip().decode(), int(data[at + 48:at + 58])
+        body = data[at + 60:at + 60 + size]
+        if name == "//":
+            names = body
+        elif name[1:].isdigit():
+            name = names[int(name[1:]):].split(b"/\n")[0].decode()
+        found[name.rstrip("/").rsplit(".", 1)[0]] = body
+        at += 60 + size + size % 2
+    for name in NUMBERS:
+        (work / f"musl-{name}.o").write_bytes(found[name])
+    return [f"musl-{name}.o" for name in NUMBERS]
+
+
+def build_downloader(folder, work):
+    mbed = ORBEATS / ".tools/mbedtls-3.6.8"
+    common = ["--target=x86_64-pc-freebsd12-elf", "-mstackrealign", "-fPIC", "-funwind-tables", "-mno-red-zone", "-ffunction-sections", "-fdata-sections", "-O2",
+        "-march=btver2", "-ffp-contract=off", "-fvisibility=hidden", "-isysroot", SDK, "-D__PS4__", "-D_BSD_SOURCE", "-DORBEATS_PS4", "-I", folder, "-I", ORBEATS / "app/core", "-isystem", ORBEATS / "app/third_party",
+        "-isystem", ORBEATS / "plugin", "-isystem", mbed / "include", '-DMBEDTLS_CONFIG_FILE="tls_config.h"', "-DMBEDTLS_TEST_SW_INET_PTON", '-DAPP_VERSION="game"', "-DMINIZ_NO_STDIO", "-DMINIZ_NO_TIME",
+        "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES", f"-ffile-prefix-map={ROOT}=.", f"-ffile-prefix-map={ORBEATS}=OrBeats"]
+    own = [folder / "engine.cpp", folder / "platform.cpp", folder / "runtime.c"]
+    theirs = [ORBEATS / f"app/core/{name}.cpp" for name in CONVERTER] + [ORBEATS / "app/third_party" / name for name in ("build.c", "miniz.c")] + sorted((mbed / "library").glob("*.c"))
+
+    def compile(source):
+        out = f"{folder.name}-{source.name}.o"
+        strict = ["-Wall", "-Wextra", "-Werror"] if source in own else ["-w"]
+        language = ["clang++", "-std=c++17", "-nostdinc++", "-isystem", SDK / "include/c++/v1", "-fno-threadsafe-statics"] if source.suffix == ".cpp" else ["clang", "-std=gnu11", "--embed-dir=" + str(ORBEATS / "app/assets")]
+        subprocess.run([*language, *common, "-isystem", SDK / "include", *strict, "-c", source, "-o", out], check=True, cwd=work)
+        return out
+    with ThreadPoolExecutor(os.cpu_count()) as pool:
+        return [*pool.map(compile, own + theirs), "--start-lib", *number_objects(work), "--end-lib", "--gc-sections", "-u", "orbeats_mod_v1", "-u", "orbeats_maps_v1", "--version-script", ROOT / "sdk/link-cpp.map", "--exclude-libs", "ALL", "-lc++", "-lclang_rt.builtins-x86_64"]
 
 
 def build(folder, about, out, work):
@@ -32,7 +78,11 @@ def build(folder, about, out, work):
                         '-isysroot', SDK, '-isystem', SDK / 'include/c++/v1', '-isystem', SDK / 'include', '-I', ROOT / 'sdk', '-I', folder / 'songs', '-DORBEATS_PS4',
                         '-ffile-prefix-map=' + str(ROOT) + '=.', '-c', folder / 'songs.cpp', '-o', 'songcore-songs.o'], check=True, cwd=work)
         objects.append('songcore-songs.o')
-    subprocess.run(["ld.lld", "-m", "elf_x86_64", "-pie", "-e", "_init", "--script", ROOT / "sdk/link.x", "--eh-frame-hdr", f"-L{SDK}/lib", SDK / "lib/crtprx.o", *objects,
+    script = "link.x"
+    if folder.name == "song-downloader":
+        objects += build_downloader(folder, work)
+        script = "link-cpp.x"
+    subprocess.run(["ld.lld", "-m", "elf_x86_64", "-pie", "-e", "_init", "--script", ROOT / "sdk" / script, "--eh-frame-hdr", f"-L{SDK}/lib", SDK / "lib/crtprx.o", *objects,
                     *("-l" + name for name in about.get("libraries", [])), "-lSceLibcInternal", "-lkernel", "-o", elf], check=True, cwd=work)
     subprocess.run([SDK / "bin/linux/create-fself", f"-in={elf}", f"-out={folder.name}.oelf", f"--lib={out.name}", "--paid", "0x3800000000000011"], check=True, stdout=subprocess.DEVNULL, cwd=work,
                    env={**os.environ, "OO_PS4_TOOLCHAIN": str(SDK), "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT": "1"})

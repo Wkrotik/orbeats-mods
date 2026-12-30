@@ -202,6 +202,8 @@ static void hk_click(void *self, void *event, BsMethod *method) {
     }
 }
 
+#include "live.h"
+
 // ---------------------------------------------------------------- modes that the game does not know
 
 static void *(*o_mode_named)(void *, void *, BsMethod *);
@@ -211,7 +213,8 @@ static void *hk_mode_named(void *self, void *name, BsMethod *method) {
     return found || !ascii(name, text, sizeof(text)) ? found : extra_characteristic(text);
 }
 static void loaded(void *model, unsigned works) {
-    g_works = works;
+    g_works = works, g_model = model;
+    if (g_live && model) BS_KEEP(g_model);
     make_modes();
     songs_loaded(model, works);
 }
@@ -269,6 +272,8 @@ __attribute__((visibility("default"))) const struct orb_songs orbeats_songs_v1 =
 // The songs do not need any of this. So whatever is missing here is left out alone.
 static bool start(void) {
     bool ok = bs_runtime_ready() && (il2cpp_class_get_name = (const char *(*)(BsClass *))orb->runtime("il2cpp_class_get_name"));
+    g_live = ok && live_ready();
+    if (!g_live) bs_log("songs that are installed while the game runs are shown after its next start");
 #define X(id, cls, name) ok = ok && (f_##id = bs_field(cls, name)) >= 0;
     FIELDS(X)
     const bool names = ok && (m_texts = bs_method("HMUI.TextSegmentedControl", "SetTexts", 2)) && (m_icons = bs_method("HMUI.IconSegmentedControl", "SetData", 1))

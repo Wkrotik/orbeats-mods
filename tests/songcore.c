@@ -8,6 +8,9 @@ static int removed;
 void songs_early(void (*log)(const char *line)) { (void)log; }
 void songs_loaded(void *model, unsigned works) { (void)model, (void)works; }
 void songs_remove(void) { removed++; }
+bool songs_changed(void) { return false; }
+bool songs_has(const char *level) { return level[0]; }
+bool songs_in_tab(void) { return true; }
 static const char ID[] = "bsd_additive_0123456789abcdef01234567", OTHER[] = "bsd_additive_0123456789abcdef01234568";
 struct text { void *head[2]; int size; uint16_t chars[64]; };
 struct array { const char *type; void *monitor, *bounds; uint64_t count; void *at[8]; };

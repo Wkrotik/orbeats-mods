@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-NEEDS_GAME = {"beat-together", "steady-frame-rate", "cover-expander", "custom-sounds", "slice-details", "song-chart-visualizer", "anti-vertigo", "clock", "quick-restart", "nightcore", "hide-packs", "score-percentage", "playlist-manager", "better-song-list", "smoothed-controller", "hit-score-visualizer", "recently-played", "songcore", "mod-settings", "custom-models", "hitsound-tweaqs", "practice-tweaqs", "bomb-qolorer", "developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "bail-out", "counters", "trick-saber", "unicode"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
+NEEDS_GAME = {"beat-together", "steady-frame-rate", "cover-expander", "custom-sounds", "slice-details", "song-chart-visualizer", "anti-vertigo", "clock", "quick-restart", "nightcore", "hide-packs", "score-percentage", "playlist-manager", "better-song-list", "smoothed-controller", "hit-score-visualizer", "recently-played", "songcore", "mod-settings", "custom-models", "hitsound-tweaqs", "practice-tweaqs", "bomb-qolorer", "developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "bail-out", "counters", "trick-saber", "unicode", "song-downloader"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
 MAP_MODS = {"noodle-extensions", "chroma", "mapping-extensions"}  # These find the game's functions themselves, so they are started on their own.
 PLUGIN = Path(os.environ.get("ORBEATS", ROOT.parent / "Orbeats")) / "plugin"
 
@@ -126,6 +126,9 @@ def main():
             return f"{source.stem}: {result.stdout.strip()}"
         with ThreadPoolExecutor(4) as pool:
             print(*pool.map(part, sorted((ROOT / "tests").glob("*.c"))), sep="\n")
+        sys.path.insert(0, str(ROOT / "tests"))
+        import song_downloader
+        print("song-downloader:", song_downloader.check(work / "song-downloader.elf", PLUGIN.parent, work / "downloader"))
         icons = {(path.parent / name).resolve() for path in (ROOT / "mods").glob("*/*.[ch]") for name in re.findall(r'#embed "([^"]+\.png)"', path.read_text())}
         dark = [str(p) for p in icons if p.parent.name != "icons" and clear_pixels(p) == {b"\0\0\0"}]  # icons/ is from Quest's SongCore.
         assert len(icons) > 20 and not dark, f"white icons get dark edges when the game draws them smaller: {dark}"

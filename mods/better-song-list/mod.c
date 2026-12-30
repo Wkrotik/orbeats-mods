@@ -183,6 +183,7 @@ static void show_songs(void *table, void *list, void *favorites, bool sorted, bo
     static int category;
     int n, count = 0;
     void *const *levels = items_of(list, &n), *shown = list, *cells = BS_FIELD(void *, table, f_cells);
+    read_new_songs();
     g_waits = asks_files(g_sort, g_filter) && !g_songs_read;
     const bool ours = levels && n <= MOST_LEVELS && (g_sort || g_filter) && !g_waits;
     uint64_t now = 0xcbf29ce484222325u + (uint64_t)n;

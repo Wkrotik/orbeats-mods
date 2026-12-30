@@ -15,6 +15,7 @@ draw(f'<circle cx="256" cy="256" r="99" fill="{RED}"/><path d="M194 256a62 62 0 
 draw(f'<path d="M134 340a130 130 0 1 1 244 0" {LINE} stroke="{INK}"/><path d="M256 306l62-92" {LINE} stroke="{BLUE}"/><circle cx="256" cy="312" r="26" fill="{BLUE}"/>', ROOT / "pictures/performance.png")
 draw(f'<rect x="150" y="196" width="120" height="120" rx="22" fill="{RED}" transform="rotate(-10 210 256)"/><path d="M322 176l34-26M338 256h48M322 336l34 26" {LINE} stroke="{DIM}"/>'
      f'<path d="M136 376L376 136" {LINE} stroke="{INK}"/>', ROOT / "pictures/tweaks.png")
+draw(f'<path d="M256 118v176M186 230l70 70 70-70" {LINE} stroke="{BLUE}"/><path d="M130 296v66a28 28 0 0 0 28 28h196a28 28 0 0 0 28-28v-66" {LINE} stroke="{INK}"/>', ROOT / "pictures/song-downloader.png")
 draw(f'<path d="M126 256h230M306 200l56 56-56 56" {LINE} stroke="{INK}"/><path d="M400 160v192" {LINE} stroke="{BLUE}"/><rect x="112" y="150" width="60" height="60" rx="12" fill="{RED}"/>', ROOT / "pictures/jump-distance.png")
 
 SHAPES = {

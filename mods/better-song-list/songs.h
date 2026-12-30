@@ -61,6 +61,12 @@ static void *read_songs(void *nothing) {
     g_songs_read = true;
     return nothing;
 }
+static bool known_song(const char *level) { for (int i = 0; i < g_songs; i++) if (!strcmp(g_song[i].level, level)) return true; return false; }
+static void read_new_songs(void) {  // On the game's thread, before a list is shown.
+    if (!g_songs_read || !songs_came()) return;
+    g_songs = each_new_song(g_songs, known_song, read_song);
+    qsort(g_song, (size_t)g_songs, sizeof(*g_song), by_level);
+}
 // Of the level with this ID, a System.String. NULL for the game's own songs, and until the files are read.
 static const struct song *song_of(void *id) {
     struct song want = { 0 };

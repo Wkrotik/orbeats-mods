@@ -32,6 +32,7 @@ static const uint8_t *get(struct in *i, size_t n) {
     if (i->bad || n > (size_t)(i->end - i->at)) return i->bad = true, NULL;
     return i->at += n, i->at - n;
 }
+static int get_byte(struct in *i) { const uint8_t *p = get(i, 1); return p ? *p : 0; }
 static uint32_t get_int(struct in *i) { uint32_t v = 0; const uint8_t *p = get(i, 4); return p ? memcpy(&v, p, 4), v : 0; }
 static float get_float(struct in *i) { float v = 0; const uint8_t *p = get(i, 4); return p ? memcpy(&v, p, 4), v : 0; }
 static uint32_t get_size(struct in *i) {
@@ -90,6 +91,7 @@ struct picked {
     char hash[HASH + 1], name[128], sub[96], artist[96], mapper[96], mode[48];
     float bpm, duration;
     uint32_t difficulty;
+    unsigned needs_mods;  // Of a song that was read: a bit for each difficulty that asks for a mod, other than Chroma.
     int styles, people;
     struct { uint8_t difficulty; int needs; const char *need[NEEDS]; } style[STYLES];  // Every difficulty of this mode, and what each one requires.
     struct { const char *role, *name; } person[PEOPLE];
@@ -115,7 +117,17 @@ static bool read_picked(struct in *i, struct picked *p) {  // Only what can be s
     get_text(i, p->mapper, sizeof(p->mapper)), p->bpm = get_float(i), p->duration = get_float(i), get_text(i, p->mode, sizeof(p->mode)), p->difficulty = get_int(i);
     if (!(p->bpm > 0 && p->bpm < 10000)) p->bpm = 0;
     if (!(p->duration > 0 && p->duration < 100000)) p->duration = 0;
-    return !i->bad && strlen(hash) == HASH && hash_copy(p->hash, hash);
+    if (i->bad) return false;
+    struct in more = *i;  // What follows is not needed to show the song, so it may be damaged.
+    for (int k = get_byte(&more); k > 0 && !more.bad; k--) {
+        const int difficulty = get_byte(&more);
+        for (int n = get_byte(&more); n > 0 && !more.bad; n--) {
+            char need[32];
+            get_text(&more, need, sizeof(need));
+            if (!more.bad && difficulty < 8 && need[0] && strcmp(need, "Chroma")) p->needs_mods |= 1u << difficulty;
+        }
+    }
+    return strlen(hash) == HASH && hash_copy(p->hash, hash);
 }
 // Who plays: no name and no number of the player, only the console and the version.
 static void write_player(struct out *o, const char *version) { part_begin(o, "MpPlayerData"), put_text(o, ""), put_int(o, 4), put_text(o, version); }

@@ -1,7 +1,7 @@
 {
   "name": "SongCore",
   "author": "raineaeternal, Chris Primeish / OrBeats",
-  "version": "2.0.5",
+  "version": "2.1.0",
   "description": "Adds the songs you install to Beat Saber, in a tab of their own. After Quest SongCore: names, labels and colours from the map, Lawless and Lightshow charts, and a ? next to the song that lists what the map needs and who made it.",
   "license": "GPL-3.0-only, with parts under MIT",
   "origin": "https://github.com/raineaeternal/Quest-SongCore",

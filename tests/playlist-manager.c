@@ -4,6 +4,7 @@
 #include <math.h>
 #include "game.h"
 #include "../mods/playlist-manager/mod.c"
+#include "live.h"
 
 #define OWN(n) "bsd_additive_00000000000000000000000" #n
 #define HASH(c) c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c c
@@ -91,7 +92,7 @@ static void press_ok(void *field) {
 
 int main(void) {
     assert(mkdtemp(disk));
-    orb = &game_api, game_menus();
+    orb = &game_api, game_menus(), module_symbol = live_symbol;
     DEF("BeatmapLevelsModel", "GetBeatmapLevel", 1, level_of), DEF("BeatmapLevelPack", ".ctor", 8, new_pack), DEF("SelectLevelCategoryViewController", "get_selectedLevelCategory", 0, get_tab), DEF("HashSet`1", "Add", 1, add_owned);
     DEF(LISTS, "ShowPacksInSecondChildController", 1, show_packs), DEF(LISTS, "UpdateSecondChildControllerContent", 1, show_tab), DEF(LISTS, "get_selectedBeatmapLevelPack", 0, pack_now), DEF(NAV, "SelectLevel", 1, select_level);
     DEF("TMPro.TMP_Text", "set_text", 1, write_text);
@@ -218,6 +219,18 @@ int main(void) {
     void *other = game_new("view");
     AT(other, VIEW, "_practiceButton", void *) = AT(view, VIEW, "_practiceButton", void *), AT(other, VIEW, "_levelBar", void *) = bar;
     menu_count = 0, view_song(other, b), click(g_page.plus), assert(g_page.open && !g_page.field && !g_page.row[0].name && MENU(g_page.row[0].text_go).on), click(g_page.close);
+
+    // A song that was installed while the game runs: a playlist that has been missing it gets it at once, and only the new song is read.
+    write_file(LIST_FILES "/Waits.bplist", "{\"playlistTitle\":\"Waits\",\"songs\":[{\"hash\":\"" HASH("d") "\"},{\"key\":\"1b\"},{\"key\":\"never\"}]}");
+    no_thread = true, g_lists_read = false, g_lists = g_songs = 0, memset(g_list, 0, sizeof(g_list)), read_all(NULL), no_thread = false;
+    const struct list *waits = list_with("Waits.bplist");
+    const int songs = g_songs;
+    assert(waits->missing == 2 && waits->rows == 1);
+    write_file(SONG_FILES "/" OWN(9) "-media/map-info.json", "{\"id\":\"1D\",\"versions\":[{\"hash\":\"" HASH("D") "\"}]}"), strcpy(g_song[0].key, "stays");
+    show_tab(tabs, 2), assert(g_songs == songs && waits->missing == 2);
+    songs_added = 1, level(5, OWN(9), "D"), show_tab(tabs, 2), assert(g_songs == songs + 1 && waits->missing == 1 && waits->rows == 2 && strstr(packs(), "|Waits:D,B \"2\"") && !strcmp(g_song[0].key, "stays"));
+    show_tab(tabs, 2), assert(g_songs == songs + 1), view_song(other, all_levels[5]), assert(song_of(all_levels[5]) == songs);
+    path_of(text, "Waits.bplist", ""), sceKernelUnlink(text);
 
     // The thread hands over the covers one by one.
     buttons.now = 1, write_file(LIST_FILES "/mix.BPLIST", "{\"playlistTitle\":\"Mix\",\"songs\":[],\"imageString\":\"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4AWP4DwABAQEAHLCMmQAAAABJRU5ErkJggg==\"}");

@@ -225,6 +225,17 @@ static void list_files(void) {
     if (fd >= 0) sceKernelClose(fd);
     qsort(g_list, (size_t)g_lists, sizeof(*g_list), by_file);
 }
+static bool known_song(const char *level) { for (int i = 0; i < g_songs; i++) if (!strcmp(g_song[i].level, level)) return true; return false; }
+// On the game's thread, before the packs are shown. A song that came while the game runs can be one that a playlist has been missing.
+static void read_new_songs(void) {
+    if (!g_lists_read || !songs_came()) return;
+    const int before = g_songs;
+    g_songs = each_new_song(g_songs, known_song, read_song);
+    for (int i = 0; i < g_lists && g_songs > before; i++) {
+        struct file f;
+        if (g_list[i].missing && load_file(g_list[i].file, &f)) read_list(&g_list[i], f.text), drop_file(&f);
+    }
+}
 static void *read_all(void *waits) {
     static char files[MOST_LISTS][MOST_NAME];
     struct file f;

@@ -1,0 +1,5 @@
+/* What a mod with C++ in it shows to others. The rest of its libraries stays inside. */
+{
+  global: module_start; module_stop; _init; _fini; orbeats_*; __orbeats_*;
+  local: *;
+};

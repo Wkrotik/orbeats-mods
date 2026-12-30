@@ -1,7 +1,7 @@
 {
   "name": "BetterSongList",
   "author": "Kinsi55, RedBrumbler, Pink / OrBeats",
-  "version": "1.0.5",
+  "version": "1.0.6",
   "description": "Sorts and filters the song list, finds songs by their mapper, and brings you back to the song you left. Shows stars, note speed and age below a song.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/bsq-ports/Quest-BetterSongList",

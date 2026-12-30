@@ -17,6 +17,7 @@
 #define POSE_LIMIT "BeatSaber.AvatarCore.LimitAvatarPoseRestriction"
 #define PLAY_FIELDS(X) \
     X(step, LOADER, "_loaderState") X(loading, LOADER, "_getBeatmapLevelResultTask") X(setup, LOADER, "_gameplaySetupData") X(notes, LOADER, "_beatmapLevelData") X(start_time, LOADER, "_startTime") \
+    X(still_loads, LOADER, "stillDownloadingSongEvent") X(said_it, LOADER, "_stillDownloadingCalled") \
     X(loader_session, LOADER, "_multiplayerSessionManager") X(setup_key, "LevelGameplaySetupData", "_beatmapKey") \
     X(finished_data, "MultiplayerLevelFinishedController", "_beatmapBasicData") X(finished_others, "MultiplayerLevelFinishedController", "_otherPlayersCompletionResults") X(note_count, "BeatmapBasicData", "notesCount") \
     X(lobby_model, LOBBY_STATE, "_lobbyGameStateModel") X(lobby_session, LOBBY_STATE, "_multiplayerSessionManager") X(lobby_started, LOBBY_STATE, "<levelStartInitiated>k__BackingField") X(lobby_step, LOBBY_STATE, "_state") \
@@ -80,6 +81,42 @@ static bool others_ready(void *session, const char *level) {
     }
     return true;
 }
+// Each frame in the room. A song that was on its way is here, or will not come: the room wants to know. While the game loads a song, hk_tick() tells it.
+static void follow(bool loading) {
+    struct orb_map map = { .step = ORB_MAP_FAILED };
+    char level[80];
+    find_new_songs();
+    if (!g_fetch[0] || (g_maps->map(g_fetch, &map) && map.step != ORB_MAP_READY && map.step != ORB_MAP_FAILED)) return;
+    snprintf(level, sizeof(level), CUSTOM "%s", g_fetch), g_fetch[0] = 0;
+    bs_log("the room's song %s%s", map.step == ORB_MAP_READY ? "is here" : "does not come: ", map.step == ORB_MAP_READY ? "" : map.why);
+    if (loading || !g_rpc || strcmp(here(level), g_room.level)) return;
+    const int status = answer_for(g_room.level, OK) == OK ? OK : NOT_OWNED;
+    note_status("", g_room.level, status);
+    if (g_public) sit(status != OK);
+    o_answer(g_rpc, outside(text(g_room.level)), status, m_answer);
+}
+// For a song that the game has to load now and that was not here when the room picked it.
+enum arrival { COMING, HERE, GONE };
+static enum arrival arrival_of(void *loader, void *setup, struct key *key, char level[80], int64_t late) {
+    struct chart chart = { "", key->difficulty };
+    char hash[HASH + 1];
+    struct orb_map map;
+    ascii(BS_FIELD(void *, key->mode, f_mode_name), chart.mode, sizeof(chart.mode));
+    const char *own = here(level);
+    if (own != level) {  // The game has looked for the files of the other ID.
+        snprintf(level, 80, "%s", own);
+        BS_SET(setup, f_setup_key + (int)offsetof(struct key, level), text(own));
+        void *task = BS_CODE(m_load, void *, void *, void *)(loader, setup, m_load);
+        if (task) BS_SET(loader, f_loading, task);
+        return task ? HERE : GONE;
+    }
+    if (!hash_of_id(hash, level) || (g_maps && g_maps->map(hash, &map) && (map.step == ORB_MAP_FAILED || map.step == ORB_MAP_READY))) return GONE;
+    if (late > PATIENCE && can_fetch(level, &chart)) {  // The others don't wait any longer. It is here for the next time.
+        bs_log("the room's song takes too long"), sit(true);
+        return GONE;
+    }
+    return fetch(level, &chart) ? COMING : GONE;
+}
 static void (*o_tick)(void *, BsMethod *);
 static void hk_tick(void *self, BsMethod *method) {
     enum { NOTHING, LOADING, WAITING };
@@ -87,6 +124,7 @@ static void hk_tick(void *self, BsMethod *method) {
     CAME(TICK);
     void *setup = BS_FIELD(void *, self, f_setup), *session = BS_FIELD(void *, self, f_loader_session);
     const int before = BS_FIELD(int, self, f_step);
+    if (ours()) follow(before == LOADING);
     if (!ours() || !setup || !session || before == NOTHING) { o_tick(self, method); return; }
     struct key *key = &BS_FIELD(struct key, setup, f_setup_key);
     char level[80];
@@ -100,10 +138,18 @@ static void hk_tick(void *self, BsMethod *method) {
         o_tick(self, method);
         return;
     }
-    if (named && other_of(level)) {  // The game would look for its files.
+    if (named && other_of(level)) {
+        const int64_t late = BS_CODE(m_sync_time, int64_t, void *)(session, m_sync_time) - BS_FIELD(int64_t, self, f_start_time);
+        const enum arrival now = arrival_of(self, setup, key, level, late);
+        if (now == COMING) {
+            void *event = late >= 0 && !BS_FIELD(bool, self, f_said_it) ? BS_FIELD(void *, self, f_still_loads) : NULL;
+            if (event) BS_FIELD(bool, self, f_said_it) = true, call_on(event, "Invoke", 0, NULL);  // As the game says it when a song of its own takes long.
+            return;
+        }
+        // Without it, the game must not look for its files.
         struct { bool error; void *notes; } nothing = { true, NULL };
         if (!no_notes) no_notes = keep(done(m_load, &nothing));
-        if (no_notes && BS_FIELD(void *, self, f_loading) != no_notes) BS_SET(self, f_loading, no_notes);
+        if (now == GONE && no_notes && BS_FIELD(void *, self, f_loading) != no_notes) BS_SET(self, f_loading, no_notes);
     }
     o_tick(self, method);
     if (BS_FIELD(int, self, f_step) != WAITING) return;
@@ -142,8 +188,13 @@ static void (*o_play)(void *, void *, struct key *, void *, void *, void *, void
 static void hk_play(void *self, void *kind, struct key *key, void *level, void *notes, void *colors, void *modifiers, void *settings, void *practice, void *back, bool test, void *before, void *after,
                     void *finished, void *disconnected, BsMethod *method) {
     CAME(PLAY);
+    struct key mine;
+    char id[80] = "", mode[48] = "";
+    if (ours() && key && ascii(key->level, id, sizeof(id)) && here(id) != id) {  // It came after the room had picked it.
+        mine = *key, mine.level = text(here(id)), key = &mine;
+        level = songs_model() ? o_level(g_model, mine.level, m_level_of) : level;
+    }
     if (ours() && key) {
-        char id[80] = "", mode[48] = "";
         const bool known = level != NULL;
         ascii(key->level, id, sizeof(id)), strcpy(g_started, id);
         if (key->mode) ascii(BS_FIELD(void *, key->mode, f_mode_name), mode, sizeof(mode));

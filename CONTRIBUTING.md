@@ -51,6 +51,7 @@ make -C ../Orbeats/plugin check
 
 - Add a focused `tests/<id>.c` regression with stand-ins, including invalid inputs, missing dependencies, repeated loads and restoration. For game-specific hooks, check `NEEDS_GAME` in `test.py`. Startup alone does not test gameplay.
 - Write `BS_KEEP(variable)` after storing an object of the game in a variable of your own. The garbage collector does not look there, and a mod without it crashes the game sooner or later. `test.py` refuses a mod that forgets it.
+- Songs can arrive while the game runs. A mod that keeps a list of songs asks `songs_came()` in `sdk/orbeats_live.h` when its page opens. A mod that wants a map from BeatSaver uses `orb_maps` there, which works while Song Downloader is installed. `tests/live.h` stands in for both.
 - `tests/game.h` is a small stand-in for the game with objects, strings, arrays, hooks and menus, for mods that build something in the menus. See `tests/hide-packs.c`.
 - Raise `version` on every code update. Never replace a published binary. Include the generated `dist/<id>-<version>.prx`, picture and regenerated `index.json`. Changes in `map-mods/` need all three versions raised together.
 - In the PR give license/source, behavior, limitations, data access, exact test results and rollback instructions. Separate host results from hardware evidence. For hardware tests close Beat Saber before changing files, keep backups and logs, test alone before combinations, then check a stock song, your target map, pause/restart and a second song. Mark missing checks explicitly.

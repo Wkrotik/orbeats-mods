@@ -35,6 +35,8 @@ static bool no_tasks;
 static void *g_asked_user;
 static struct entry { void *of; char key[80]; void *value; } entries[200];  // What is in the game's lists by name.
 static struct entry *entry(void *of, const char *key) { for (int i = 0; i < 200; i++) if (entries[i].of == of && !strcmp(entries[i].key, key)) return &entries[i]; return NULL; }
+static void *still_loads;  // The game's own "still downloading".
+static int still_said;
 static int entries_of(void *of) { int n = 0; for (int i = 0; i < 200; i++) n += entries[i].of == of; return n; }
 static void game_adds_chart(void *level, void *mode, int difficulty, void *data);
 static void *run_invoke(BsMethod *m, void *self, void **with, void **thrown) {
@@ -46,6 +48,7 @@ static void *run_invoke(BsMethod *m, void *self, void **with, void **thrown) {
         for (int i = 0; !e; i++) if (assert(i < 200), !entries[i].of) e = &entries[i];
         return e->of = self, strcpy(e->key, key), e->value = with[1], NULL;
     }
+    if (!strcmp(as(m)->name, "Invoke")) return assert(self == still_loads && !with), still_said++, NULL;
     if (!strcmp(as(m)->name, "Remove")) { struct entry *e = entry(self, game_text(with[0])); assert(e); return memset(e, 0, sizeof(*e)), NULL; }
     if (!strcmp(as(m)->name, "AddBeatmapBasicData")) return game_adds_chart(self, with[0], *(int *)with[1], with[2]), NULL;
     if (!strcmp(as(m)->cls, "BeatmapBasicData")) { assert(!*(float *)with[0] && *(void **)with[2] && !with[3] && !*(int *)with[4] && with[8] && with[9]); return NULL; }
@@ -89,11 +92,11 @@ static int fields(const char *cls, const char *name) {
 static void *user_model, *stock_task;
 static void *GAME_USER(void *model) { assert(model); return ((void *(*)(void *, void *, BsMethod *))game_code("PS4PlatformUserModel", "GetUserInfo"))(user_model, NULL, ANYTHING); }
 static void *stock_answer(void *self) { assert(self); return stock_task; }
-static void *all_songs[3];
+static void *all_songs[5];
 static void *find_level(void *model, void *id) {
     char wanted[200];
     assert(model), strcpy(wanted, game_text(id));
-    for (int i = 0; i < 3; i++) if (all_songs[i] && SAME(AT(all_songs[i], "BeatmapLevel", "levelID", void *), wanted)) return all_songs[i];
+    for (int i = 0; i < 5; i++) if (all_songs[i] && SAME(AT(all_songs[i], "BeatmapLevel", "levelID", void *), wanted)) return all_songs[i];
     void *loaded = AT(model, "BeatmapLevelsModel", "_allLoadedBeatmapLevelsRepository", void *);
     const struct entry *e = loaded ? entry(AT(loaded, "BeatmapLevelsRepository", "_idToBeatmapLevel", void *), wanted) : NULL;
     return e ? e->value : NULL;
@@ -280,7 +283,7 @@ static void receive(void *players, const uint8_t *data, size_t n) {
 int main(void) {
     static struct orb_api api;
     assert(mkdtemp(disk));
-    api = game_api, api.runtime = run_get, api.field = fields, orb = &api;
+    api = game_api, api.runtime = run_get, api.field = fields, orb = &api, module_symbol = maps_symbol;
     sceKernelMkdir("/data", 0777), sceKernelMkdir("/data/orbeats", 0777), sceKernelMkdir(ORB_HOME "/songs", 0777), sceKernelMkdir(ORB_HOME "/songs/" LOCAL "-media", 0777), sceKernelMkdir(ORB_HOME "/songs/" HARD "-media", 0777);
     song_file(LOCAL, HASH_A, false), song_file(HARD, HASH_B, false), song_file("bsd_additive_0123456789abcdef0123456b", HASH_C, true);
 #define INFO(needs) "{\"songcore\":{\"characteristics\":{\"Standard\":{\"difficulties\":{\"ExpertPlus\":{" needs "}}}},\"contributors\":[{\"name\":\"Somebody\",\"role\":\"Lights\"}]}}"

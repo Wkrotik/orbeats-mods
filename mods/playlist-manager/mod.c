@@ -65,6 +65,7 @@ static void utf8(void *string, char *out, size_t room) {
 }
 static int song_of(void *level) {  // As in struct list, or MISSING.
     char id[LEVEL_NAME];
+    read_new_songs();
     if (!level || !plain_text(BS_FIELD(void *, level, f_level_id), id, sizeof(id))) return MISSING;
     for (int i = 0; i < g_songs; i++) if (!strcmp(g_song[i].level, id)) return i;
     const int other = other_song(id);
@@ -130,6 +131,7 @@ static void hk_packs(void *self, void *packs, BsMethod *method) {
     void *const *given = items_of(packs, &n);
     const bool ours = given && n > 0 && model && orb_on(&shown) && category_now(self) == OWN_SONGS;
     keep(&g_tabs, self);
+    read_new_songs();
     g_waits = ours && !g_lists_read, g_refresh = false;
     if (ours && g_lists_read)
         for (int i = 0; i < g_lists; i++) {

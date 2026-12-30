@@ -3,6 +3,7 @@
 #define MOD_VERSION "test"
 #include "game.h"
 #include "../mods/better-song-list/mod.c"
+#include "live.h"
 
 #define OWN(n) "bsd_additive_00000000000000000000000" #n
 static void write_file(const char *path, const char *text) {
@@ -123,7 +124,7 @@ static void *search_for(const char *a, const char *b, void *levels) {
 
 int main(void) {
     assert(mkdtemp(disk));
-    orb = &game_api, game_menus();
+    orb = &game_api, game_menus(), module_symbol = live_symbol;
     DEF(TABLE, "SetData", 4, set_data), DEF(NAV, "SetData", 9, nav_data), DEF("HMUI.TableView", "get_numberOfCells", 0, cell_count), DEF("HMUI.TableView", "GetMinVisibleIdx", 0, first_cell), DEF("HMUI.TableView", "SelectCellWithIdx", 2, select_cell);
     DEF("HMUI.TableView", "ScrollToCellWithIdx", 3, scroll_to), DEF("HMUI.AlphabetScrollbar", "SetData", 1, set_letters), DEF("TMPro.TMP_Text", "set_text", 1, write_text), DEF("UnityEngine.RectTransform", "get_rect", 0, bar_box);
     DEF("UnityEngine.RectTransform", "set_offsetMin", 1, set_left), DEF("UnityEngine.RectTransform", "get_anchoredPosition", 0, get_place), DEF("UnityEngine.RectTransform", "get_sizeDelta", 0, get_size);
@@ -233,6 +234,11 @@ int main(void) {
     // Until the files are read, the list is the game's own.
     g_songs_read = false, sorted_by(BY_SS), assert(shown == AT(pack, "BeatmapLevelPack", "_beatmapLevels", void *) && g_waits), FRAME(), assert(g_waits), g_songs_read = true, FRAME(), assert(!g_waits && !strcmp(titles(), "beta Alpha Gamma delta 42 "));
     sorted_by(BY_DEFAULT);
+
+    // A song that was installed while the game runs has its place at once. The others are not read again.
+    const int64_t date = g_song[1].installed;
+    write_file(SONG_FILES "/" OWN(0) "-media/map-info.json", "{\"uploaded\":\"2022-01-01T00:00:00Z\",\"versions\":[{\"diffs\":[]}]}"), OPEN(pack), assert(g_songs == 3 && !song_of(game_string(OWN(0))));
+    songs_added = 1, OPEN(pack), assert(g_songs == 4 && song_of(game_string(OWN(0))) == g_song && g_song->uploaded == 1640995200 && song_of(game_string(OWN(2)))->installed == date), OPEN(pack), assert(g_songs == 4);
 
     // Search.
     void *levels = game_new("System.Collections.Generic.List`1");

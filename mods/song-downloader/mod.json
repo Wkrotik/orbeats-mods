@@ -1,0 +1,16 @@
+{
+  "name": "Song Downloader",
+  "author": "OrBeats, after Goobwabber, EnderdracheLP and RedBrumbler",
+  "version": "1.0.0",
+  "description": "Gets songs from BeatSaver while the game runs, without a restart. With BeatTogether, a song that a room picks and that you don't have is downloaded, so you play it instead of watching. Songs stay on your PS4. Asks beatsaver.com for each of them.",
+  "license": "GPL-3.0-only",
+  "origin": "https://github.com/Goobwabber/MultiplayerCore",
+  "orbeats": "0.23.0",
+  "dependencies": {
+    "songcore": "2.1.0"
+  },
+  "libraries": [
+    "SceNet",
+    "SceSysmodule"
+  ]
+}
