@@ -12,14 +12,14 @@
 #define HASH_C "AAAABBBBCCCCDDDDEEEEFFFF0000111122223333"
 
 // ---- The runtime, as far as this mod asks for more than others
-struct task { const void *klass, *monitor; const char *type; union { int status; void *object; struct { uint8_t platform; void *user, *name, *token; } token; } value; };
+struct task { const void *klass, *monitor; const char *type; union { int status; void *object; struct { uint8_t platform; void *user, *name, *token; } token; struct { bool error; void *notes; } loaded; } value; };
 static const char *const TASKS[][2] = {
     { "GetUserInfo", "Task<UserInfo>" }, { "GetAuthenticationToken", "Task<AuthenticationToken>" }, { "GetPremiumStatusAsync", "Task<GetPremiumStatusResult>" },
-    { "GetOnlineServicesAvailabilityAsync", "Task<OnlineServicesAvailability>" }, { "GetEntitlementStatus", "Task<EntitlementsStatus>" } };
+    { "GetOnlineServicesAvailabilityAsync", "Task<OnlineServicesAvailability>" }, { "GetEntitlementStatus", "Task<EntitlementsStatus>" }, { "LoadBeatmapLevelDataAsync", "Task<LoadBeatmapLevelDataResult>" } };
 static const struct game_method *as(BsMethod *m) { return m; }
 static const char *run_name(BsMethod *m) { return as(m)->name; }
 static uint32_t run_count(BsMethod *m) { return as(m)->argc; }
-static const void *run_returns(BsMethod *m) { for (int i = 0; i < 5; i++) if (!strcmp(as(m)->name, TASKS[i][0])) return game_class(TASKS[i][1]); return NULL; }
+static const void *run_returns(BsMethod *m) { for (int i = 0; i < 6; i++) if (!strcmp(as(m)->name, TASKS[i][0])) return game_class(TASKS[i][1]); return NULL; }
 static BsClass *run_class(const void *type) { return (BsClass *)type; }
 static BsMethod *run_methods(BsClass *c, void **it) {
     static struct game_method each[3] = { { .name = ".ctor", .cls = "Func`1", .argc = 1 }, { .name = "get_Result", .argc = 0 }, { .name = ".ctor", .cls = "TResult", .argc = 1 } };
@@ -33,20 +33,35 @@ static const void *run_param(BsMethod *m, uint32_t i) { assert(!i); return as(m)
 static void *GAME_USER(void *model);
 static bool no_tasks;
 static void *g_asked_user;
+static struct entry { void *of; char key[80]; void *value; } entries[200];  // What is in the game's lists by name.
+static struct entry *entry(void *of, const char *key) { for (int i = 0; i < 200; i++) if (entries[i].of == of && !strcmp(entries[i].key, key)) return &entries[i]; return NULL; }
+static int entries_of(void *of) { int n = 0; for (int i = 0; i < 200; i++) n += entries[i].of == of; return n; }
+static void game_adds_chart(void *level, void *mode, int difficulty, void *data);
 static void *run_invoke(BsMethod *m, void *self, void **with, void **thrown) {
     *thrown = NULL;
+    if (!strcmp(as(m)->name, "set_Item")) {
+        char key[80];
+        strcpy(key, game_text(with[0])), assert(self && key[0] && with[1]);
+        struct entry *e = entry(self, key);
+        for (int i = 0; !e; i++) if (assert(i < 200), !entries[i].of) e = &entries[i];
+        return e->of = self, strcpy(e->key, key), e->value = with[1], NULL;
+    }
+    if (!strcmp(as(m)->name, "Remove")) { struct entry *e = entry(self, game_text(with[0])); assert(e); return memset(e, 0, sizeof(*e)), NULL; }
+    if (!strcmp(as(m)->name, "AddBeatmapBasicData")) return game_adds_chart(self, with[0], *(int *)with[1], with[2]), NULL;
+    if (!strcmp(as(m)->cls, "BeatmapBasicData")) { assert(!*(float *)with[0] && *(void **)with[2] && !with[3] && !*(int *)with[4] && with[8] && with[9]); return NULL; }
     if (!strcmp(as(m)->cls, "TResult")) {
         struct task *t = self;
         if (no_tasks) return *thrown = self, NULL;
         t->type = t->klass;
         if (!strcmp(t->type, "Task<UserInfo>")) t->value.object = with[0];
-        else memcpy(&t->value, with[0], strcmp(t->type, "Task<AuthenticationToken>") ? 4 : sizeof(t->value.token));
+        else memcpy(&t->value, with[0], !strcmp(t->type, "Task<LoadBeatmapLevelDataResult>") ? 16 : strcmp(t->type, "Task<AuthenticationToken>") ? 4 : sizeof(t->value.token));
     } else if (!strcmp(as(m)->name, "InitAuthenticationTokenProvider")) {
         return GAME_USER(self);
     } else if (!strcmp(as(m)->cls, "BeatmapLevel")) {
         AT(self, "BeatmapLevel", "levelID", void *) = with[2], AT(self, "BeatmapLevel", "songName", void *) = with[3], AT(self, "BeatmapLevel", "songAuthorName", void *) = with[5];
         AT(self, "BeatmapLevel", "allMappers", void *) = with[6], AT(self, "BeatmapLevel", "songDuration", float) = *(float *)with[13];
-        assert(with[15] && with[16] && !*(int *)with[14] && !*(bool *)with[1]);
+        AT(self, "BeatmapLevel", "songSubName", void *) = with[4], AT(self, "BeatmapLevel", "_beatmapKeysCache", void *) = NULL, AT(self, "BeatmapLevel", "_beatmapBasicDatas", void *) = with[16];
+        assert(with[15] && with[16] && *(int *)with[14] == 1 && *(int *)with[0] == -1 && !*(bool *)with[1]);
     }
     return NULL;
 }
@@ -63,7 +78,8 @@ static void *run_get(const char *name) {
 }
 static int fields(const char *cls, const char *name) {
     static const struct { const char *cls, *name; int at; } fixed[] = { { "AuthenticationToken", "platform", 0x10 }, { "AuthenticationToken", "userId", 0x18 }, { "AuthenticationToken", "userName", 0x20 },
-        { "AuthenticationToken", "sessionToken", 0x28 }, { "BeatmapKey", "beatmapCharacteristic", 0x10 }, { "BeatmapKey", "difficulty", 0x18 } };
+        { "AuthenticationToken", "sessionToken", 0x28 }, { "BeatmapKey", "beatmapCharacteristic", 0x10 }, { "BeatmapKey", "difficulty", 0x18 }, { "BeatmapKey", "levelId", 0x20 },
+        { "CreateServerFormData", "maxPlayers", 0x20 }, { "GameplayServerConfiguration", "maxPlayerCount", 0x10 } };
     for (size_t i = 0; i < sizeof(fixed) / sizeof(*fixed); i++) if (!strcmp(cls, fixed[i].cls) && !strcmp(name, fixed[i].name)) return fixed[i].at;
     return game_field(cls, name);
 }
@@ -73,12 +89,14 @@ static int fields(const char *cls, const char *name) {
 static void *user_model, *stock_task;
 static void *GAME_USER(void *model) { assert(model); return ((void *(*)(void *, void *, BsMethod *))game_code("PS4PlatformUserModel", "GetUserInfo"))(user_model, NULL, ANYTHING); }
 static void *stock_answer(void *self) { assert(self); return stock_task; }
-static void *all_songs[2];
+static void *all_songs[3];
 static void *find_level(void *model, void *id) {
     char wanted[200];
     assert(model), strcpy(wanted, game_text(id));
-    for (int i = 0; i < 2; i++) if (all_songs[i] && SAME(AT(all_songs[i], "BeatmapLevel", "levelID", void *), wanted)) return all_songs[i];
-    return NULL;
+    for (int i = 0; i < 3; i++) if (all_songs[i] && SAME(AT(all_songs[i], "BeatmapLevel", "levelID", void *), wanted)) return all_songs[i];
+    void *loaded = AT(model, "BeatmapLevelsModel", "_allLoadedBeatmapLevelsRepository", void *);
+    const struct entry *e = loaded ? entry(AT(loaded, "BeatmapLevelsRepository", "_idToBeatmapLevel", void *), wanted) : NULL;
+    return e ? e->value : NULL;
 }
 // The game's screen for multiplayer: something has to be provided before it returns.
 static bool forgets;
@@ -104,7 +122,8 @@ static void append(void *writer, void *bytes, int from, int n) { assert(from == 
 static char crossed[100];
 static void cross_key(void *self, void *with) { assert(with); strcpy(crossed, game_text(AT(self, KEY, "<levelID>k__BackingField", void *))); }
 static void cross_1(void *self, void *level) { assert(self); strcpy(crossed, game_text(level)); }
-static void cross_2(void *self, void *level, int status) { (void)status, cross_1(self, level); }
+static int crossed_status;
+static void cross_2(void *self, void *level, int status) { crossed_status = status, cross_1(self, level); }
 static void cross_3(void *self, void *user, void *level) { assert(user), cross_1(self, level); }
 static char asked_version[40];
 #define REQUEST "BGNet.Core.GameLift.GetMultiplayerInstanceRequest"
@@ -154,7 +173,13 @@ static bool list_tab;
 static void lists(void *self, struct mask m, void *pack, int category, bool hide, bool tab) { assert(self && !pack && category == 3 && hide), list_mask = m, list_tab = tab; }
 static void *pack_of(void *model, void *id) { assert(model && !strncmp(game_text(id), LOCAL, 36)); void *p = game_new("BeatmapLevelPack"); AT(p, "BeatmapLevelPack", "packID", void *) = game_string("orbeats"); return p; }
 static struct mask game_mask(void *id) { const bool own = SAME(id, "orbeats"); assert(own || SAME(id, "custom_levelpack_CustomLevels")); return own ? (struct mask){ { 0, 8, 0, 1 } } : (struct mask){ { 1, 0, 0, 0 } }; }
-static void *no_bars(void *type) { return game_array(type, 0); }
+static void *found_objects[20];
+static void *objects(void *type) {  // Those of this class in the whole game.
+    void *all = game_array(type, 20);
+    uint64_t n = 0;
+    for (int i = 0; i < 20; i++) if (found_objects[i] && ((struct object *)found_objects[i])->klass == type) ITEM(all, n++, void *) = found_objects[i];
+    return BS_FIELD(uint64_t, all, 0x18) = n, all;
+}
 static void media(void *self) { assert(self); }
 static void info_new(void *self, int platform, void *id, void *name) { AT(self, "UserInfo", "platform", int) = platform, AT(self, "UserInfo", "platformUserId", void *) = id, AT(self, "UserInfo", "userName", void *) = name; }
 
@@ -170,15 +195,31 @@ static void song_file(const char *level, const char *hash, bool damaged) {
     memcpy(raw + 150, &sum, 8), raw[20] ^= damaged;
     snprintf(path, sizeof(path), ORB_HOME "/songs/%s-score-source.bin", level), write_file(path, raw, sizeof(raw));
 }
-static void *new_level(const char *id, const char *name) {
-    void *o = game_new("BeatmapLevel"), *mode = game_new("BeatmapCharacteristicSO"), *keys = game_array(NULL, 9);
+static void *standard;
+static void *new_level_of_game(const char *id, const char *name) {
+    void *o = game_new("BeatmapLevel"), *mode = standard ? standard : game_new("BeatmapCharacteristicSO"), *keys = game_array(NULL, 9);  // One mode for all songs, as in the game.
     AT(o, "BeatmapLevel", "levelID", void *) = game_string(id), AT(o, "BeatmapLevel", "songName", void *) = game_string(name), AT(o, "BeatmapLevel", "songAuthorName", void *) = game_string("Artist");
     AT(o, "BeatmapLevel", "allMappers", void *) = game_array(NULL, 1), ITEM(AT(o, "BeatmapLevel", "allMappers", void *), 0, void *) = game_string("Mapper");
     AT(o, "BeatmapLevel", "beatsPerMinute", float) = 128, AT(o, "BeatmapLevel", "songDuration", float) = 200;
-    AT(mode, "BeatmapCharacteristicSO", "_serializedName", void *) = game_string("Standard");
+    AT(mode, "BeatmapCharacteristicSO", "_serializedName", void *) = game_string("Standard"), standard = mode;
     BS_FIELD(uint64_t, keys, 0x18) = 2;
     for (int i = 0; i < 2; i++) ITEM(keys, 3 * i, void *) = mode, BS_FIELD(int, keys, 0x20 + 24 * i + 8) = 3 + i;
+    AT(AT(o, "BeatmapLevel", "_beatmapBasicDatas", void *) = game_new("Dictionary"), "charts", "keys", void *) = keys;
     return AT(o, "BeatmapLevel", "_beatmapKeysCache", void *) = keys, o;
+}
+static void game_adds_chart(void *level, void *mode, int difficulty, void *data) {
+    assert(data && mode && !AT(level, "BeatmapLevel", "allLighters", void *));
+    void *all = AT(level, "BeatmapLevel", "_beatmapBasicDatas", void *), *keys = AT(all, "charts", "keys", void *), *more = game_array(NULL, 30);
+    const uint64_t n = keys ? BS_FIELD(uint64_t, keys, 0x18) : 0;
+    if (n) memcpy(&ITEM(more, 0, char), &ITEM(keys, 0, char), 24 * n);
+    BS_FIELD(uint64_t, more, 0x18) = n + 1, ITEM(more, 3 * n, void *) = mode;
+    for (uint64_t i = 0; i < n; i++) assert(ITEM(keys, 3 * i, void *) != mode || BS_FIELD(int, keys, 0x20 + 24 * i + 8) != difficulty);  // The game's list throws when a chart is there already.
+    BS_FIELD(int, more, 0x20 + 24 * n + 8) = difficulty;
+    AT(all, "charts", "keys", void *) = more;  // The game makes the list of charts when it is asked for it.
+}
+static void *count_charts(void *level) {
+    if (!AT(level, "BeatmapLevel", "_beatmapKeysCache", void *)) AT(level, "BeatmapLevel", "_beatmapKeysCache", void *) = AT(AT(level, "BeatmapLevel", "_beatmapBasicDatas", void *), "charts", "keys", void *);
+    return NULL;
 }
 static void *new_key(const char *level, int difficulty) {
     void *k = game_new(KEY);
@@ -232,6 +273,10 @@ static void receive(void *players, const uint8_t *data, size_t n) {
     GAME("ConnectedPlayerManager", "HandleNetworkReceive", (void *, void *, void *, int, BsMethod *), players, players, reader, 0, NULL);
 }
 
+#define PLAY_PARTS 1
+#include "beat-together-play.h"
+#undef PLAY_PARTS
+
 int main(void) {
     static struct orb_api api;
     assert(mkdtemp(disk));
@@ -241,7 +286,7 @@ int main(void) {
 #define INFO(needs) "{\"songcore\":{\"characteristics\":{\"Standard\":{\"difficulties\":{\"ExpertPlus\":{" needs "}}}},\"contributors\":[{\"name\":\"Somebody\",\"role\":\"Lights\"}]}}"
     write_file(ORB_HOME "/songs/" LOCAL "-media/map-info.json", INFO("\"requirements\":[\"Chroma\"]"), strlen(INFO("\"requirements\":[\"Chroma\"]")));
     write_file(ORB_HOME "/songs/" HARD "-media/map-info.json", INFO("\"requirements\":[\"Noodle Extensions\"]"), strlen(INFO("\"requirements\":[\"Noodle Extensions\"]")));
-    all_songs[0] = new_level(LOCAL, "Song"), all_songs[1] = new_level(HARD, "Hard");
+    all_songs[0] = new_level_of_game(LOCAL, "Song"), all_songs[1] = new_level_of_game(HARD, "Hard"), all_songs[2] = new_level_of_game("BeatSaber", "Beat Saber");
 
     DEF("PS4PlatformUserModel", "GetUserInfo", 1, stock_answer), DEF("PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0, stock_answer), DEF("PS4PSPlusHelper", "GetPremiumStatusAsync", 1, stock_answer);
     DEF("PS4OnlineServicesAvailabilityModel", "GetOnlineServicesAvailabilityAsync", 0, stock_answer), DEF(MODE, "DidActivate", 3, open_mode), DEF("HMUI.FlowCoordinator", "ProvideInitialViewControllers", 5, provide), DEF("NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1, stock_answer), DEF("BeatmapLevelsModel", "GetBeatmapLevel", 1, find_level);
@@ -251,14 +296,17 @@ int main(void) {
     DEF(REQUEST, ".ctor", 13, ask), DEF("MultiplayerStatusModel", "IsAvailabilityTaskValid", 0, stock_valid), DEF("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid", 0, stock_valid);
     DEF("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", 1, kind), DEF("ClientCertificateValidator", "ValidateCertificateChainInternal", 3, trust), DEF("MultiplayerPsPlusFeatureNotifier", "OnEnable", 0, notify);
     DEF("IgnoranceCore.IgnoranceClient", "Start", 0, connect_now), DEF(LISTS, "Setup", 5, lists), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_of), DEF("SongPackMask", "op_Implicit", 1, game_mask);
-    DEF("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, no_bars), DEF("StaticPreviewMediaData", ".ctor", 2, media), DEF("UserInfo", ".ctor", 3, info_new);
+    DEF("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, objects), DEF("StaticPreviewMediaData", ".ctor", 2, media), DEF("UserInfo", ".ctor", 3, info_new);
     DEF("UnityEngine.Application", "get_version", 0, own_version), DEF("System.Net.Http.StringContent", ".ctor", 3, content), DEF(SESSIONS, "GetGameLiftPlayerSessionInfo", 7, session_info);
     DEF("GameLiftConnectionManager", "HandleConnectToServerSuccess", 8, found), DEF("ConnectionFailedException", ".ctor", 1, failed_1), DEF("ConnectionFailedException", ".ctor", 2, failed_2), DEF(MODE, "PresentConnectionErrorDialog", 2, dialog);
     DEF("BeatmapDifficultyDropdown", "Start", 0, hard_part), DEF("BeatmapDifficultyDropdown", "OnDestroy", 0, hard_part), DEF("BeatmapDifficultyDropdown", "SelectCellWithBeatmapDifficultyMask", 1, hard_choose), DEF(QUICK, "Setup", 2, quick_setup);
+    play_methods();
     assert(start());
 
     void *mode = game_new(MODE), *status = game_new("MultiplayerStatusModel"), *config = game_new("NetworkConfigSO"), *unified = game_new("unified"), *lift = game_new("lift"), *model = game_new("BeatmapLevelsModel");
     void *session = game_new("session"), *players = game_new("players"), *writer = game_new("writer"), *rpc = game_new("rpc"), *client = game_new("client"), *checker = game_new("checker"), *list = game_new("list");
+    void *repository = AT(model, "BeatmapLevelsModel", "_allLoadedBeatmapLevelsRepository", void *) = game_new("repository"), *by_id = AT(repository, "BeatmapLevelsRepository", "_idToBeatmapLevel", void *) = game_new("songs");
+    AT(model, "BeatmapLevelsModel", "_allExistingBeatmapLevelsRepository", void *) = repository, found_objects[0] = game_new("NetworkPlayerEntitlementChecker"), AT(found_objects[0], "NetworkPlayerEntitlementChecker", "_beatmapLevelsModel", void *) = model;
     user_model = game_new("user"), stock_task = game_new("stock"), g_asked_user = NULL;
     AT(mode, MODE, "_multiplayerStatusModel", void *) = status, AT(status, "MultiplayerStatusModel", "_networkConfig", void *) = config, AT(mode, MODE, "_unifiedNetworkPlayerModel", void *) = unified;
     AT(unified, "UnifiedNetworkPlayerModel", "_gameLiftNetworkPlayerModel", void *) = lift, AT(players, "ConnectedPlayerManager", "_reliableDataWriter", void *) = writer;
@@ -301,7 +349,7 @@ int main(void) {
     where.now = BEAT_TOGETHER, assert((void *)TASK("PS4PlatformUserModel", "GetUserInfo", 1) == stock_task), OPEN();
     assert(!strcmp(URL("_graphUrl"), "http://master.beattogether.systems:8989")), assert(!strcmp(URL("_multiplayerStatusUrl"), "http://master.beattogether.systems/status")), assert(!strcmp(URL("_quickPlaySetupUrl"), "http://master.beattogether.systems/status/mp_override.json"));
     assert(AT(config, "NetworkConfigSO", "_maxPartySize", int) == 20 && AT(config, "NetworkConfigSO", "_forceGameLift", bool));
-    assert(!VALID("MultiplayerStatusModel", "IsAvailabilityTaskValid") && VALID("MultiplayerStatusModel", "IsAvailabilityTaskValid") && !VALID("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid") && VALID("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid"));
+    assert(!VALID("MultiplayerStatusModel", "IsAvailabilityTaskValid") && VALID("MultiplayerStatusModel", "IsAvailabilityTaskValid") && !VALID("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid") && !VALID("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid"));
     struct task *who = PROVIDER;
     assert(who && !strcmp(who->type, "Task<UserInfo>") && AT(who->value.object, "UserInfo", "platform", int) == 3 && SAME(AT(who->value.object, "UserInfo", "userName", void *), "Kai"));
     char number[40];
@@ -354,7 +402,7 @@ int main(void) {
     CROSS(CUSTOM HASH_A, "MenuRpcManager", "SetIsEntitledToLevel", (void *, void *, int, BsMethod *), rpc, game_string(LOCAL), 3, NULL);
     CROSS(CUSTOM HASH_B, "MenuRpcManager", "LevelLoadSuccess", (void *, void *, BsMethod *), rpc, game_string(HARD), NULL);
     // Songs that are here, that need a map mod, that are not here, and the game's own.
-    assert(STATUS_OF(LOCAL)->value.status == 3 && STATUS_OF(HARD)->value.status == 1 && STATUS_OF(CUSTOM HASH_C)->value.status == 1 && (void *)STATUS_OF("BeatSaber") == stock_task);
+    assert(STATUS_OF(LOCAL)->value.status == 3 && STATUS_OF(HARD)->value.status == 3 && STATUS_OF(CUSTOM HASH_C)->value.status == 1 && (void *)STATUS_OF("BeatSaber") == stock_task);  // One difficulty of the second can be played.
 
     // A room: state, who I am, my song, and again for everyone who comes later.
     GAME("MultiplayerSessionManager", "StartSession", (void *, int, void *, BsMethod *), session, 2, players, NULL);
@@ -393,13 +441,15 @@ int main(void) {
         memcpy(broken, packet, n);
         for (int i = rand() % 9; i--;) broken[(size_t)rand() % n] = (uint8_t)rand();
         uint8_t *exact = malloc(size + 1);
-        memcpy(exact, broken, size), each_message(exact, size, heard), free(exact);
+        memcpy(exact, broken, size), g_inside = false, each_message(exact, size, heard), g_inside = true, free(exact);
     }
     g_send.n = 0;
 
+#include "beat-together-play.h"
+
     // Songs switched off: nothing of them goes out.
     custom.now = 0;
-    CROSS(LOCAL, KEY, "LiteNetLib.Utils.INetSerializable.Serialize", (void *, void *, BsMethod *), key, writer, NULL), assert(STATUS_OF(LOCAL)->value.status == 1 && LEVEL(CUSTOM HASH_C) == NULL);
+    CROSS(LOCAL, KEY, "LiteNetLib.Utils.INetSerializable.Serialize", (void *, void *, BsMethod *), key, writer, NULL), assert(STATUS_OF(LOCAL)->value.status == 1 && LEVEL(CUSTOM HASH_C));  // There is still something to show.
     GAME("MenuRpcManager", "RecommendBeatmap", (void *, void *, BsMethod *), rpc, key, NULL), FLUSH(), assert(!sent_size), custom.now = 1;
 
     // To a song and back, then out; and the player's own server.
@@ -413,5 +463,5 @@ int main(void) {
     for (int i = 0; i < 5; i++) { write_file(ORB_HOME "/beat-together.json", wrong[i], strlen(wrong[i])), LEAVE(true), OPEN(); assert(!strcmp(URL("_graphUrl"), "https://stock")); }
     AT(given, "QuickPlaySetupData", "quickPlayAvailablePacksOverride", void *) = NULL;
     QUICK_SETUP(), assert(!EACH("<includeAllDifficulties>k__BackingField", bool) && hard_chosen == 4 && hard_calls == 4 && !PACKS("_quickPlaySongPacksOverride", void *));  // The game's own server again.
-    puts("rooms, names, song IDs, messages and damaged packets: all good");
+    puts("rooms, names, song IDs, messages, damaged packets, starts without the song and large rooms: all good");
 }

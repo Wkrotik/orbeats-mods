@@ -659,6 +659,20 @@ static bool is_class(void *obj, const char *name, Il2CppClass **cache) {
     return true;
 }
 static Il2CppClass *g_k_note, *g_k_obst;
+// In multiplayer the notes and walls of the other players come over the network. The map's data belongs to those of the player only, as in Chroma,
+// which leaves every MultiplayerConnectedPlayer... controller to the game.
+static bool of_another(void *controller) {
+    enum { KINDS = 16 };
+    static struct { Il2CppClass *k; bool other; } known[KINDS];
+    Il2CppClass *k = controller ? p_object_get_class(controller) : NULL;
+    if (!k) return false;
+    static const char start[] = "MultiplayerConnectedPlayer";
+    int i = 0;
+    while (i < KINDS && known[i].k && known[i].k != k) i++;
+    if (i == KINDS) return !strncmp(p_class_get_name(k), start, sizeof(start) - 1);
+    if (!known[i].k) known[i].other = !strncmp(p_class_get_name(k), start, sizeof(start) - 1), known[i].k = k;
+    return known[i].other;
+}
 struct nx_entry;
 static void nx_linked(void *self, void *data, const struct nx_entry *e);  // quest_more.c
 static void fog_track_frame(void), mat_track_frame(void), tk_parts_frame(void), more_reset(void), player_root(void *origin), player_frame(const float *p, const float *r), base_level(void *setup), base_frame(void);

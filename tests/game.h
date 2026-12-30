@@ -9,19 +9,19 @@
 const char *__asan_default_options(void);
 const char *__asan_default_options(void) { return "detect_leaks=0"; }  // The game has a garbage collector, this has none.
 
-struct object { const void *klass, *monitor; void *alive; char fields[0x1100]; };  // Every object has room for all fields.
-static struct { char cls[120], name[80]; } game_fields[120];
+struct object { const void *klass, *monitor; void *alive; char fields[0x2200]; };  // Every object has room for all fields.
+static struct { char cls[120], name[80]; } game_fields[260];
 static int game_field_count;
 static int game_field(const char *cls, const char *name) {
     for (int i = 0; i < game_field_count; i++) if (!strcmp(game_fields[i].cls, cls) && !strcmp(game_fields[i].name, name)) return 0x20 + 0x20 * i;
-    assert(game_field_count < 120);
+    assert(game_field_count < 260);
     snprintf(game_fields[game_field_count].cls, 120, "%s", cls), snprintf(game_fields[game_field_count].name, 80, "%s", name);
     return 0x20 + 0x20 * game_field_count++;
 }
 #define AT(object_, cls, name, type) ORB_FIELD(type, object_, game_field(cls, name))
-static char game_classes[60][80];
+static char game_classes[120][80];
 static void *game_class(const char *path) {
-    for (int i = 0; i < 60; i++) {
+    for (int i = 0; i < 120; i++) {
         if (!game_classes[i][0]) snprintf(game_classes[i], 80, "%s", path);
         if (!strcmp(game_classes[i], path)) return game_classes[i];
     }
@@ -32,20 +32,20 @@ static void *game_new(const char *cls) {
     return o->klass = game_class(cls), o->alive = o, o;
 }
 
-static struct game_method { void *code; char cls[120], name[80]; unsigned argc; } game_methods[120];
-static struct { const struct game_method *m; void *hook; } game_hooks[40];
+static struct game_method { void *code; char cls[120], name[80]; unsigned argc; } game_methods[260];
+static struct { const struct game_method *m; void *hook; } game_hooks[90];
 static int64_t game_nothing(void) { return 0; }
 static struct game_method *game_method(const char *cls, const char *name, unsigned argc) {
     int i = 0;
-    for (; i < 120 && game_methods[i].code; i++) if (!strcmp(game_methods[i].cls, cls) && !strcmp(game_methods[i].name, name) && game_methods[i].argc == argc) return &game_methods[i];
-    assert(i < 120);
+    for (; i < 260 && game_methods[i].code; i++) if (!strcmp(game_methods[i].cls, cls) && !strcmp(game_methods[i].name, name) && game_methods[i].argc == argc) return &game_methods[i];
+    assert(i < 260);
     game_methods[i].code = (void *)game_nothing, game_methods[i].argc = argc;
     snprintf(game_methods[i].cls, 120, "%s", cls), snprintf(game_methods[i].name, 80, "%s", name);
     return &game_methods[i];
 }
 #define DEF(cls, name, argc, function) (game_method(cls, name, argc)->code = (void *)(function))
 static bool game_hook(const char *cls, const char *name, unsigned argc, void *hook, void **original) {
-    for (int i = 0; i < 40; i++) {
+    for (int i = 0; i < 90; i++) {
         if (game_hooks[i].m) continue;
         game_hooks[i].m = game_method(cls, name, argc), game_hooks[i].hook = hook, *original = game_hooks[i].m->code;
         return true;
@@ -53,8 +53,8 @@ static bool game_hook(const char *cls, const char *name, unsigned argc, void *ho
     return false;
 }
 static void *game_code(const char *cls, const char *name) {  // What a call of the game reaches: the hook, or its own code.
-    for (int i = 0; i < 40; i++) if (game_hooks[i].m && !strcmp(game_hooks[i].m->cls, cls) && !strcmp(game_hooks[i].m->name, name)) return game_hooks[i].hook;
-    for (int i = 0; i < 120; i++) if (!strcmp(game_methods[i].cls, cls) && !strcmp(game_methods[i].name, name)) return game_methods[i].code;
+    for (int i = 0; i < 90; i++) if (game_hooks[i].m && !strcmp(game_hooks[i].m->cls, cls) && !strcmp(game_hooks[i].m->name, name)) return game_hooks[i].hook;
+    for (int i = 0; i < 260; i++) if (!strcmp(game_methods[i].cls, cls) && !strcmp(game_methods[i].name, name)) return game_methods[i].code;
     return assert(!"a method of the game"), NULL;
 }
 #define GAME(cls, name, types, ...) ((void (*) types)game_code(cls, name))(__VA_ARGS__)
@@ -117,7 +117,7 @@ static const struct orb_api game_api = { .size = sizeof(game_api), .log = game_l
 
 // Menus: a component, its GameObject and its Transform are one object here, and a copy knows what it was copied from.
 struct menu { void *parent, *from, *sprite; bool on, usable, loose; float x, y, w, h; const char *name; };  // loose: nothing in it keeps more room than it needs.
-#define MENU(o) ORB_FIELD(struct menu, o, 0x20 + 0x20 * 120)
+#define MENU(o) ORB_FIELD(struct menu, o, 0x20 + 0x20 * 260)
 static void *menu_made[160];
 static int menu_count;
 static void *menu_new(void *parent, void *from) { void *o = game_new("menu"); assert(menu_count < 160); MENU(o) = (struct menu){ .parent = parent, .from = from, .on = true }; return menu_made[menu_count++] = o; }

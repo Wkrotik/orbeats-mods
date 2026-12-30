@@ -3,6 +3,7 @@
 #include <math.h>
 #include "orbeats_helpers.h"
 #include "orbeats_player.h"
+#include "orbeats_room.h"
 
 enum { OFF, SPIN, THROW };
 ORB_CHOICE(trick, "PS Move trigger (experimental)", OFF, "Off", "Spin", "Throw and return")
@@ -204,6 +205,7 @@ static void hk_input(void *self, BsMethod *method) {
 }
 static void hk_sabers(void *self, BsMethod *method) {
     o_sabers(self, method);
+    if (trick.now != OFF && of_other(self)) return;
     int frame = STATIC(frame, int);
     bool duplicate = sabers.seen && sabers.frame == frame;
     sabers.frame = frame, sabers.seen = true;
@@ -216,7 +218,7 @@ static void hk_sabers(void *self, BsMethod *method) {
     models(self, false);
 }
 static void hk_manager_disable(void *self, BsMethod *method) {
-    models(self, true);
+    if (!of_other(self)) models(self, true);
     o_manager_disable(self, method);
 }
 
@@ -383,6 +385,7 @@ static bool start(void) {
 #define X(id, cls, name) if ((f_##id = bs_field(cls, name)) < 0) return false;
     FIELDS(X)
 #undef X
+    if (!room_ready()) bs_log("cannot tell the sabers of other players from yours");
     if (!player_ready()) bs_log("a thrown saber stays behind when a map moves the player");
     return install_hooks();
 }

@@ -157,6 +157,8 @@ static void carried(struct pose rest) {
     assert(apart(seen[0], seen[1]) < .002f);
     orb_player.root = NULL, orb_player.left = 0, g_player.p.x = 0, root[1].pose = start, dt = .025f, tick(), tick();
 }
+static struct object stranger;  // Another player in a room.
+static void *room_parent(void *obj, void *type, bool inactive, BsMethod *m) { (void)m; assert(inactive && type == &stranger); return obj == &stranger ? &stranger : NULL; }
 int main(void) {
 #define BIND(name, fn) static void *code_##name = (void *)fn; m_##name = &code_##name
     BIND(frame, get_frame); BIND(delta, get_delta); BIND(id, get_id); BIND(trigger, trigger);
@@ -259,5 +261,15 @@ int main(void) {
     frame++, hk_input(&helper, NULL), hk_sabers(&manager, NULL);
     o_manager_disable = disable, hk_manager_disable(&manager, NULL);
     assert(same(model[0].pose, rest) && !hands[0].trail);
+    // The sabers of another player in a room are updated in the same frame. They stop no trick, and nothing happens to them.
+    static void *room_code = (void *)room_parent;
+    orb_room.above = (void *)&room_code, orb_room.other = &stranger, stranger = make(30), stranger.left = stranger.right = &root[1];
+    custom = false, model[0].pose = rest, pressure[0] = 0, tick(), tick(), pressure[0] = 1, tick(), assert(hands[0].trail);
+    for (int first = 0; first < 2; first++) {
+        writes = updates = 0, frame++, hk_input(&helper, NULL), hk_sabers(first ? (void *)&stranger : &manager, NULL), hk_sabers(first ? (void *)&manager : &stranger, NULL), hk_late(&trail[0], NULL);
+        assert(updates == 3 && writes == 1 && hands[0].trail);
+    }
+    disables = writes = 0, hk_manager_disable(&stranger, NULL), assert(disables == 1 && !writes && hands[0].trail);
+    hk_manager_disable(&manager, NULL), assert(disables == 2 && !hands[0].trail && same(model[0].pose, rest));
     puts("independent triggers, disabled trails, bounded throw, restoration and unsafe hierarchies checked");
 }

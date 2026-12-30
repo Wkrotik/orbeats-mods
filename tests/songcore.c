@@ -82,6 +82,10 @@ static void *new_scheme(BsClass *k) { (void)k; void *room = made_schemes[scheme_
 static int played;
 static void game_scenes(void *self, void *a, void *b, bool c, BsMethod *m) { (void)self, (void)a, (void)b, (void)m; assert(c); played++; }
 static void *game_mode_named(void *self, void *name, BsMethod *m) { (void)self, (void)m; return name && is(name, "Standard") ? &standard : NULL; }
+static bool foreign;  // The saber manager is that of another player.
+static struct { void *header[2], *native; } other_player = { .native = &other_player };
+static void *same_type(void *type) { return type; }
+static void *above(void *thing, void *type, bool hidden, BsMethod *m) { (void)m; assert(thing && type == &other_player && hidden); return foreign ? &other_player : NULL; }
 int main(void) {
     static const struct orb_api api = { .size = sizeof(api), .log = api_log };
     static void *code[] = { (void *)set_texts, (void *)set_icons, (void *)select_cell };
@@ -173,6 +177,11 @@ int main(void) {
     hk_install(&installer, NULL), hk_sabers(&manager, NULL), hk_line(NULL, NULL, NULL), assert(init.one && lines == 1);
     sabers.now = 0, init.one = false, hk_install(&installer, NULL), hk_sabers(&manager, NULL), assert(!init.one), sabers.now = 1;
     setup.key.difficulty = 7, hk_install(&installer, NULL), hk_sabers(&manager, NULL), assert(!init.one);
+    static void *above_code = (void *)above;
+    il2cpp_class_get_type = same_type, il2cpp_type_get_object = same_type, orb_room.above = (void *)&above_code, orb_room.other = &other_player;
+    manager.alive = &manager, setup.key.difficulty = 4, started = 0;
+    foreign = true, hk_install(&installer, NULL), hk_sabers(&manager, NULL), assert(!init.one && started == 1);  // Another player in a room starts first. The map's wish is for this one.
+    foreign = false, hk_sabers(&manager, NULL), assert(init.one && started == 2), init.one = false;
     installer.setup = NULL, hk_install(&installer, NULL), hk_sabers(&manager, NULL), manager.init = NULL, hk_sabers(&manager, NULL), assert(!init.one);
 
     // Files that are damaged, cut off or far too long. Nothing of them is shown, and no memory is kept.

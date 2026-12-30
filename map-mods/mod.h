@@ -41,6 +41,9 @@ static bool start(void) {
             !orb->hook("NoteCutCoreEffectsSpawner", "HandleNoteWasCut", 2, (void *)hk_CutEffects, (void **)&o_CutEffects)) orb_log("cuts without debris unavailable");
         if (!orb->hook("LightSwitchEventEffect", "HandleColorBoostBeatmapEvent", 1, (void *)hk_LightBoost, (void **)&o_LightBoost)) orb_log("boost colours of single lights unavailable");
         g_level_end = orb->hook("PauseController", "OnDestroy", 0, (void *)hk_LevelGone, (void **)&o_LevelGone);
+        if (orb->method("MultiplayerConnectedPlayerBeatmapObjectManager", ".ctor", 8) && !orb->hook("MultiplayerConnectedPlayerBeatmapObjectManager", ".ctor", 8, (void *)hk_OtherNotes, (void **)&o_OtherNotes))
+            orb_log("the notes of other players in a room are not told apart");
+        if (!orb->hook("AudioTimeSyncController", "OnDestroy", 0, (void *)hk_ClockGone, (void **)&o_ClockGone)) orb_log("the end of a song with others is not seen");
         if (!orb->hook("PauseController", "HandlePauseMenuManagerDidFinishResumeAnimation", 0, (void *)hk_Resumed, (void **)&o_Resumed) ||
             !orb->hook("PauseController", "Pause", 0, (void *)hk_Pause, (void **)&o_Pause)) orb_log("pause not seen: moved hands stay moved");
         if (!orb->hook("FlyingObjectEffect", "InitAndPresent", 4, (void *)hk_Fly, (void **)&o_Fly)) orb_log("scores and miss signs stay behind when a map moves the player");

@@ -5,6 +5,10 @@ contains all of this code: the first one that starts runs it, and the others onl
 
 **Known problems on the PS4.** The scenery of many maps does not look as on PC. Somewhere Out There (`1e6ff`) crashed once; the cause is not known. Its pause menu opened far away from the player until 1.4.4. Copied track rings stay where the map puts them and do not turn with the others.
 
+## 1.4.5 — rooms with several players
+
+The notes, walls and note movement of the other players in a room belong to the game. The map mods leave them alone (`of_another`, `hk_OtherNotes`) and forget the song when its clock is gone, because a room has no pause menu to end with. BeatTogether does not play maps that require these mods; this is about Chroma maps and about what is left over from the song before. Tested on the PC with stand-ins (`test_room`); not seen on a PS4 yet.
+
 ## 1.4.4 — what is around the player
 
 For maps that carry the player away (`AssignPlayerToTrack`; Somewhere Out There goes 800 m):

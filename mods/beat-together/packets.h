@@ -44,6 +44,16 @@ static uint32_t get_size(struct in *i) {
     }
     return i->bad = true, 0;
 }
+static int64_t get_long(struct in *i) {  // 7 bits per byte, like a length.
+    uint64_t v = 0;
+    for (int shift = 0; shift < 64; shift += 7) {
+        const uint8_t *p = get(i, 1);
+        if (!p) return 0;
+        v |= (uint64_t)(*p & 127) << shift;
+        if (*p < 128) return (int64_t)v;
+    }
+    return i->bad = true, 0;
+}
 // For a menu: cut to the room, without tags, control characters and broken UTF-8.
 static void get_text(struct in *i, char *out, size_t room) {
     const uint32_t n = get_int(i);
@@ -118,7 +128,7 @@ static void add_part(struct out *packet, const struct out *part) {
     put(packet, part->at, part->n);
     if (packet->full) packet->n = before, packet->full = false;  // Whole parts only.
 }
-static void each_message(const uint8_t *data, size_t size, void (*use)(const char *message, struct in *content)) {
+static void each_message(const uint8_t *data, size_t size, void (*use)(const char *message, struct in *content, bool server)) {
     struct in packet = { data, data + size, false };
     const uint8_t *head = get(&packet, 3);
     if (!head || head[2] & ENCRYPTED) return;
@@ -130,7 +140,7 @@ static void each_message(const uint8_t *data, size_t size, void (*use)(const cha
         struct in part = { p + 2, p + n, false };
         char message[64];
         get_text(&part, message, sizeof(message));
-        if (!part.bad) use(message, &part);
+        if (!part.bad) use(message, &part, !head[0]);  // The room itself is number 0.
     }
 }
 

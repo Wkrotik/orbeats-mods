@@ -1,7 +1,7 @@
 {
   "name": "Intro Skip",
   "author": "OrBeats, after Intro Skip by Loloppe",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Release both rear T triggers, then pull either (or both with the optional TrickSaber-safe gesture) during a long intro or outro. Jumps to two seconds before the first note or near the end of the song.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/Loloppe/Intro-Skip",

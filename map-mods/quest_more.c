@@ -302,3 +302,5 @@ static void more_reset(void) {  // A level starts, or it is over.
 }
 static void (*o_LevelGone)(void *self, void *mi);
 static void hk_LevelGone(void *self, void *mi) { more_reset(); o_LevelGone(self, mi); }
+static void (*o_ClockGone)(void *self, void *mi);  // In multiplayer nobody can pause, so only the song's clock tells that it is over.
+static void hk_ClockGone(void *self, void *mi) { more_reset(); o_ClockGone(self, mi); }

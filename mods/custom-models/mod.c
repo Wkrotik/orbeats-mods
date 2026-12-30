@@ -4,6 +4,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "orbeats_files.h"
 #include "orbeats_player.h"
+#include "orbeats_room.h"
 #include "names.h"
 #include "body.h"
 #include "motion.h"
@@ -509,6 +510,7 @@ static void hide_component(void *component) {
 
 static struct held g_lights, g_menu_lights;  // the light managers of the level being played and of the menu
 static void *g_last_lights;                  // the one that is running; only compared
+static bool g_room;                          // the level is played with others; each of them can have a light manager too
 
 // ---------------------------------------------------------------- the character
 
@@ -561,7 +563,7 @@ static void character_scene(bool song) {
     g_body_failed = false;
     g_avatar_tries = 0;
     void *all = song ? CALL(all_of_type, void *, (void *), type_of(k_player)) : NULL;
-    for (int i = 0; i < array_len(all); i++) if (shown(ITEMS(void *, all)[i])) hold(&g_player, ITEMS(void *, all)[i]);
+    for (int i = 0; i < array_len(all); i++) if (shown(ITEMS(void *, all)[i]) && !of_other(ITEMS(void *, all)[i])) hold(&g_player, ITEMS(void *, all)[i]);
 }
 
 // The controllers of the menu. NULL, or its handle, for one that is only a template or none at all.
@@ -770,6 +772,7 @@ static void hk_cut(void *self, void *info, void *note, int sparkles, int explosi
 static void (*o_saber_init)(void *, void *, void *, struct color, const BsMethod *);
 
 static void hk_saber_init(void *self, void *parent, void *saber, struct color tint, const BsMethod *method) {
+    if (of_other(saber)) { o_saber_init(self, parent, saber, tint, method); return; }  // Another player in a room keeps the game's.
     void *colors = BS_FIELD(void *, self, f_saber_colors), *trail = BS_FIELD(void *, self, f_saber_trail);
     struct model *m = colors && saber ? chosen(SABER) : NULL;
     if (m && trail && m->b.trail > 0) BS_FIELD(float, trail, f_trail_time) = m->b.trail;  // read when the trail starts
@@ -901,6 +904,7 @@ static void stage_choose(bool song) {
 }
 
 static void stage_start(void *lights) {
+    if (g_room) return;  // The places of the others belong to that stage. CustomPlatforms leaves it too, unless told otherwise.
     void *env = stage_of(lights);
     stage_choose(true);
     struct model *m = chosen(STAGE);
@@ -978,9 +982,11 @@ static void menu_frame(void *lights) {
 static void hk_lights_update(void *self, const BsMethod *method) {
     o_lights_update(self, method);
     if (self != g_lights.obj && self != g_menu_lights.obj) {
+        if (g_room && bs_alive(g_lights.obj)) return;  // Those of another player. One is enough to tell the frames.
         char name[64];
         name_of(stage_of(self), name, sizeof(name));
-        bool song = !strcmp(name, "Environment");
+        g_room = in_room();
+        bool song = g_room || !strcmp(name, "Environment");
         hold(song ? &g_lights : &g_menu_lights, self);
         if (song) {
             g_stage_wait = 3;  // every other object has started and made its rings by then
@@ -1021,6 +1027,7 @@ static bool start(void) {
 #undef X
     if (!ok) return false;
     avatar_ready();
+    if (!room_ready()) bs_log("cannot tell other players from you");
     if (!player_ready()) bs_log("the character stays behind when a map moves the player");
     bs_options_load(CHOICE_BODY, &g_pick[CHARACTER], &g_seen);
     bs_options_load(CHOICE_NOTES, &g_pick[NOTES], &g_tone);

@@ -24,6 +24,10 @@ static float frame(float left, float right) {
     hk_controller(&hand[0], NULL), hk_controller(&hand[1], NULL), hk_update(&clock_, NULL);
     return jumped;
 }
+static struct { void *header[2], *native; } players = { .native = &players };
+static bool others;
+static void *same_type(void *type) { return type; }
+static void *found(void *type, const void *i) { (void)i; assert(type == &players); return others ? &players : NULL; }
 int main(void) {
     static const struct orb_api api = { .size = sizeof(api), .log = log_ };
     orb = &api;
@@ -55,6 +59,12 @@ int main(void) {
     gesture.now = 1, clock_.time = 0, hk_spawner(&spawner, NULL);
     frame(0, 0), frame(0, 0);
     assert(frame(0, 1) < 0 && frame(1, 0) < 0 && frame(1, 1) == 28);
+    gesture.now = 0, clock_.time = 0;
+    static void *find = (void *)found;
+    il2cpp_type_get_object = same_type, orb_room.find = (void *)&find, orb_room.players = &players;
+    others = true, hk_spawner(&spawner, NULL), frame(0, 0), frame(0, 0), assert(frame(1, 1) < 0 && frame(0, 0) < 0);  // In a room, the others would still hear the intro.
+    clock_.time = 70, assert(frame(1, 1) < 0 && frame(0, 0) < 0), clock_.time = 0;
+    others = false, hk_spawner(&spawner, NULL), frame(0, 0), frame(0, 0), assert(frame(0, 1) == 28);
     all.count = 0, hk_spawner(&spawner, NULL);
     assert(g_first < 0 && (frame(0, 0), frame(0, 0), frame(1, 1)) < 0);
     all.count = 6, node[1].list = NULL, hk_spawner(&spawner, NULL);  // Not laid out as expected.

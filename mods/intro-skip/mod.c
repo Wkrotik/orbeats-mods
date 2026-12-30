@@ -1,7 +1,7 @@
 // Intro Skip: a trigger jumps over the quiet part before the first note and after the last one. The times are those of the PC mod by Loloppe (MIT);
 // the code is written for the PS4. SPDX-License-Identifier: GPL-3.0-only
 #include <stdio.h>
-#include "orbeats_mod.h"
+#include "orbeats_room.h"
 
 ORB_SWITCH(intro, "Skip the intro with a trigger", true)
 ORB_SWITCH(outro, "Skip the end with a trigger", true)
@@ -43,6 +43,7 @@ static void hk_spawner(void *self, const void *method) {
     void *map = ORB_FIELD(void *, self, f_data);
     const struct list *all = map && ORB_FIELD(void *, map, 0) == k_map ? ORB_CODE(m_items, struct list *, void *)(map, m_items) : NULL;
     g_first = all ? find_note(all, false) : -1, g_last = all ? find_note(all, true) : -1;
+    if (g_first >= 0 && in_room()) { g_first = -1, orb_log("not with other players: everybody hears the same part of the song"); return; }  // As on PC, where it is only for songs alone.
     char line[96];
     snprintf(line, sizeof(line), "first note %.2fs, last %.2fs; intro %d, outro %d", (double)g_first, (double)g_last, intro.now, outro.now);
     orb_log(line);
@@ -87,6 +88,7 @@ static void hk_update(void *self, const void *method) {
 }
 
 static bool start(void) {
+    if (!bs_runtime_ready() || !room_ready()) orb_log("cannot tell whether others play along");
 #define X(id, cls, name) if ((f_##id = orb->field(cls, name)) < 0) return false;
     FIELDS(X)
 #undef X

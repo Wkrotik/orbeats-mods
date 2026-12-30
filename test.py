@@ -59,7 +59,7 @@ def clear_pixels(path):
 # Variables that may hold an object of the game without BS_KEEP(), and why that is no danger.
 UNKEPT = {
     "custom-models": {"nodes": "used at once", "g_last_lights": "only compared", "shader": "a handle of its own", "g_model": "a handle for each object", "g_lights": "a handle of its own", "g_menu_lights": "a handle of its own"},
-    "beat-together": {"g_stock": "keep()", "g_other": "a handle of its own", "cover": "keep()", "nothing": "keep()"},
+    "beat-together": {"g_stock": "keep()", "g_other": "a handle of its own", "cover": "keep()", "no_notes": "keep()", "playing": "keep()", "away": "keep()", "wants": "keep()"},
     "better-song-list": {"g_key": "used at once", "g_spare": "used at once"},
     "clock": {"g_menu": "by its parts", "g_song": "by its parts"},
     "custom-sounds": {"g_sound": "a handle for each clip"},
@@ -146,6 +146,8 @@ def main():
                 code += (ROOT / "sdk/orbeats_ui.h").read_text()
             if "orbeats_player.h" in code:
                 code += (ROOT / "sdk/orbeats_player.h").read_text()
+            if "orbeats_room.h" in code:
+                code += (ROOT / "sdk/orbeats_room.h").read_text()
             if path.name in MAP_MODS:
                 code += (ROOT / "map-mods/mod.h").read_text()
             for name, value in re.findall(r'^#define (\w+) ("[\w./<>`]+")$', code, re.M):
@@ -193,11 +195,13 @@ def main():
         sys.path.insert(0, str(ROOT / "map-mods"))
         from known import stand_in
         names, functions = stand_in()
-        names += "".join(line for line in {f"{cls} {method} {count}\n" for cls, method, count in re.findall(r'orb->(?:hook|method)\("(\w+)", "(\w+)", (\d+)', (ROOT / "map-mods/mod.h").read_text())} if line not in names)
+        names += "".join(line for line in {f"{cls} {method} {count}\n" for cls, method, count in re.findall(r'orb->(?:hook|method)\("(\w+)", "([\w.]+)", (\d+)', (ROOT / "map-mods/mod.h").read_text())} if line not in names)
         (work / "map-names").write_text(names), (work / "map-functions").write_text(functions)
         maps = subprocess.run([work / "run", PLUGIN / "build/orbeats.elf", root, "shifted", work / "map-functions", work / "map-names", *(work / f"{m}.elf" for m in sorted(MAP_MODS))], capture_output=True, text=True)
         log = (root / "data/orbeats/logs/game.txt").read_text()
         assert maps.returncode == 0 and "41 functions, 41 of them reached" in maps.stderr and "Turned off" not in maps.stderr and log.count("41 functions hooked") == 1, maps.stderr + log
+        by_name = len(re.findall(r'orb->hook\("', (ROOT / "map-mods/mod.h").read_text()))
+        assert f"add-ons: {by_name} functions" in maps.stderr, maps.stderr
         assert "unavailable" not in log and "not seen" not in log, log
         print(f"all {len(mods)} mods start and stop")
         print(re.search(r"hooks of mods: \d+", done.stderr)[0], f"in {rounds} rounds:", "all good")

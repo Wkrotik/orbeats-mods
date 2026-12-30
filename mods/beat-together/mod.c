@@ -19,11 +19,14 @@ ORB_CHOICE(where, "Server", 0, "BeatTogether", "Your own", "None: the game's own
 ORB_CHOICE(called, "Your name for the others", 0, "The one on your PS4", "Player and a number")
 ORB_SWITCH(custom, "Custom songs", true)
 
-enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
+enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 48, CHARTS = 40, NOT_OWNED = 1, OK = 3 };  // The last two: the game's answers to "do you have this song?".
 #define PLAYS_AS "1.40.8"  // The version for PC and Quest that speaks the same protocol as 2.04 for PS4. The servers know the protocols by these numbers, and a room turns away every other 1.40.
 #define MODE "MultiplayerModeSelectionFlowCoordinator"
 #define LISTS "LevelFilteringNavigationController"
 #define KEY "BeatmapKeyNetSerializable"
+#define SESSION_MANAGER "MultiplayerSessionManager"
+#define PLAYER "ConnectedPlayerManager/ConnectedPlayer"
+#define WANTS "wants_to_play_next_level"
 
 #define SESSIONS "BGNet.Core.GameLift.GameLiftPlayerSessionProvider"
 #define QUICK "JoinQuickPlayViewController"
@@ -48,6 +51,9 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
     X(name, "BeatmapLevel", "songName") X(sub, "BeatmapLevel", "songSubName") X(artist, "BeatmapLevel", "songAuthorName") X(mappers, "BeatmapLevel", "allMappers") \
     X(bpm, "BeatmapLevel", "beatsPerMinute") X(duration, "BeatmapLevel", "songDuration") X(basic, "BeatmapLevel", "_beatmapBasicDatas") X(keys, "BeatmapLevel", "_beatmapKeysCache") \
     X(id_mode, "BeatmapKey", "beatmapCharacteristic") X(id_difficulty, "BeatmapKey", "difficulty") \
+    X(rating, "BeatmapLevel", "contentRating") X(modes, "BeatmapLevel", "_characteristicsCache") X(id_level, "BeatmapKey", "levelId") \
+    X(loaded, "BeatmapLevelsModel", "_allLoadedBeatmapLevelsRepository") X(existing, "BeatmapLevelsModel", "_allExistingBeatmapLevelsRepository") X(by_id, "BeatmapLevelsRepository", "_idToBeatmapLevel") \
+    X(user_id, PLAYER, "_userId") X(is_me, PLAYER, "_isMe") X(is_owner, PLAYER, "_isConnectionOwner") X(all_players, SESSION_MANAGER, "_connectedPlayers") X(owner, SESSION_MANAGER, "<connectionOwner>k__BackingField") \
     X(ticking, "MultiplayerPsPlusFeatureNotifier", "_coroutine") X(mode_name, "BeatmapCharacteristicSO", "_serializedName") X(cover, "LevelBar", "_defaultArtworkImage")
 #define METHODS(X) \
     X(hard_start, "BeatmapDifficultyDropdown", "Start", 0) X(hard_end, "BeatmapDifficultyDropdown", "OnDestroy", 0) \
@@ -55,10 +61,11 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 24 };
     X(user, "PS4PlatformUserModel", "GetUserInfo", 1) \
     X(token, "PlatformAuthenticationTokenProvider", "GetAuthenticationToken", 0) X(entitled, "NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1) \
     X(info_new, "UserInfo", ".ctor", 3) X(state, "MultiplayerSessionManager", "SetLocalPlayerState", 2) X(put, "LiteNetLib.Utils.NetDataWriter", "Put", 3) \
+    X(has_state, PLAYER, "HasState", 1) X(i_have, SESSION_MANAGER, "LocalPlayerHasState", 1) X(basic_new, "BeatmapBasicData", ".ctor", 10) X(basic_add, "BeatmapLevel", "AddBeatmapBasicData", 3) \
     X(level_new, "BeatmapLevel", ".ctor", 17) X(keys, "BeatmapLevel", "GetBeatmapKeys", 0) X(media_new, "StaticPreviewMediaData", ".ctor", 2) \
     X(pack_of, "BeatmapLevelsModel", "GetLevelPackForLevelId", 1) X(level_of, "BeatmapLevelsModel", "GetBeatmapLevel", 1) X(mask_of, "SongPackMask", "op_Implicit", 1) X(all, "UnityEngine.Resources", "FindObjectsOfTypeAll", 1)
 #define CLASSES(X) \
-    X(config, "NetworkConfigSO") X(info, "UserInfo") X(byte, "System.Byte") X(string, "System.String") X(level, "BeatmapLevel") X(media, "StaticPreviewMediaData") X(bar, "LevelBar")
+    X(config, "NetworkConfigSO") X(info, "UserInfo") X(byte, "System.Byte") X(string, "System.String") X(level, "BeatmapLevel") X(media, "StaticPreviewMediaData") X(bar, "LevelBar") X(basic, "BeatmapBasicData") X(mode, "BeatmapCharacteristicSO") X(checker, "NetworkPlayerEntitlementChecker") X(player, PLAYER)
 #define X(id, cls, name) static int f_##id;
 FIELDS(X)
 #undef X
@@ -100,6 +107,41 @@ static void utf8(void *string, char *out, size_t room) {
 }
 static void *text(const char *s) { return il2cpp_string_new(s); }
 static void *keep(void *object) { if (object) il2cpp_gchandle_new(object, false); return object; }  // Until the game ends.
+static bool same(void *a, void *b) {  // Two strings of the game.
+    const int n = a && b ? BS_FIELD(int, a, 0x10) : -1;
+    return n >= 0 && n == BS_FIELD(int, b, 0x10) && !memcmp(&BS_FIELD(char, a, 0x14), &BS_FIELD(char, b, 0x14), 2 * (size_t)n);
+}
+// A method of a class that is only known at run time, like the game's lists. What it throws ends here.
+static void *call_on(void *object, const char *name, int argc, void **with) {
+    void *thrown = NULL;
+    BsMethod *m = object ? il2cpp_class_get_method_from_name(BS_FIELD(BsClass *, object, 0), name, argc) : NULL;
+    void *back = m ? il2cpp_runtime_invoke(m, object, with, &thrown) : NULL;
+    if (!m || thrown) bs_log("%s did not work", name);
+    return thrown ? NULL : back;
+}
+// All objects of a class, also the ones that wait in the game's files.
+static void *all_of(BsClass *type) { return type ? BS_CODE(m_all, void *, void *)(il2cpp_type_get_object(il2cpp_class_get_type(type)), m_all) : NULL; }
+static uint64_t count_of(void *array) { return array ? BS_FIELD(uint64_t, array, 0x18) : 0; }
+#define ONE(array, i) BS_FIELD(void *, array, 0x20 + 8 * (size_t)(i))
+
+// Which ways of the game have come by here since multiplayer was opened. The compiler can put a small function into the one that calls it, and then a hook never
+// runs; only the PS4 shows that, so the log says it.
+#define WAYS(X) X(LEVEL) X(UNPACK) X(ENTITLED) X(ANSWER) X(SELECTED) X(TICK) X(PLAY) X(FINISHED)
+#define X(id) W_##id,
+enum { WAYS(X) WAY_COUNT };
+#undef X
+static uint32_t g_ways;
+#define CAME(id) (g_ways |= 1u << W_##id)
+static void log_ways(void) {
+    static const char *const names[] = {
+#define X(id) #id,
+        WAYS(X)
+#undef X
+    };
+    char line[200] = "";
+    for (int i = 0; i < WAY_COUNT; i++) if (!(g_ways >> i & 1)) strcat(line, " "), strcat(line, names[i]);
+    bs_log("not used by the game this time:%s", line[0] ? line : " nothing"), g_ways = 0;
+}
 
 // A finished Task<T> with this value, for a method that returns one. NULL when it can't be made; then the game's own method has to answer.
 // `method` is one that was looked up. What a hook gets as its last argument is only right when the game calls through an interface; otherwise it is anything.
@@ -285,6 +327,222 @@ static void *inside(void *id) {
     return s ? text(s->level) : id;
 }
 
+// ---- Whether a song can be played here. Only for songs that are not the game's own.
+static void *g_model;  // The game's list of all songs.
+static void *(*o_level)(void *, void *, BsMethod *);
+static void *songs_model(void) {
+    if (g_model) return g_model;
+    void *all = all_of(k_checker);
+    for (uint64_t i = 0; i < count_of(all) && !g_model; i++) if (bs_alive(ONE(all, i))) g_model = BS_FIELD(void *, ONE(all, i), f_checker_model);
+    if (g_model) BS_KEEP(g_model);
+    return g_model;
+}
+// The modes and difficulties of a song, as the game has them.
+static struct chart { char mode[48]; int difficulty; } g_chart[CHARTS];
+static int charts_of(void *song) {
+    int n = 0;
+    BS_CODE(m_keys, void *, void *)(song, m_keys);  // Fills the array.
+    void *keys = BS_FIELD(void *, song, f_keys);
+    const size_t step = keys ? (size_t)il2cpp_array_element_size(BS_FIELD(void *, keys, 0)) : 0;
+    for (uint64_t i = 0; i < count_of(keys) && n < CHARTS; i++) {
+        char *one = (char *)keys + 0x20 + step * i;
+        void *mode = BS_FIELD(void *, one, f_id_mode - 0x10);
+        if (mode && ascii(BS_FIELD(void *, mode, f_mode_name), g_chart[n].mode, sizeof(g_chart[n].mode))) g_chart[n++].difficulty = BS_FIELD(int, one, f_id_difficulty - 0x10);
+    }
+    return n;
+}
+static bool needs_nothing(const char *level, const struct chart *c) {  // What Noodle Extensions and the like do in a room with several players is not known yet.
+    const struct details *d = details_of(level);
+    const struct diff *of = diff_of(d, c->mode, c->difficulty);
+    for (int k = 0; of && k < of->count; k++) if (d->line[of->first + k].kind == REQUIREMENT && strcmp(d->line[of->first + k].text, "Chroma")) return false;
+    return true;
+}
+// NULL instead of a chart: whether any of them can be played. A song can come up before the room has decided on one.
+static bool can_play(const char *level, const struct chart *which) {
+    void *model = songs_on() && song_of(level, NULL) ? songs_model() : NULL, *song = model ? o_level(model, text(level), m_level_of) : NULL;
+    for (int i = song ? charts_of(song) : 0; i--;)
+        if ((!which || (which->difficulty == g_chart[i].difficulty && !strcmp(which->mode, g_chart[i].mode))) && needs_nothing(level, &g_chart[i])) return true;
+    return false;
+}
+static struct { char level[80]; struct chart chart; } g_room;  // What the room is going to play.
+
+// ---- A song that others have picked and that is not here. The game takes it for granted that it has every song of a room, and crashes without one. So there is
+// always something under that ID: name and length from the player who picked it, and the way in for players who only watch.
+static struct other { char id[80]; struct picked song; void *level; uint32_t handle; unsigned used; bool listed; } g_other[OTHERS];
+static struct other *other_of(const char *id) {
+    for (int i = 0; id[0] && i < OTHERS; i++) if (!strcmp(g_other[i].id, id)) return &g_other[i];
+    return NULL;
+}
+// The hooks may not see every question for a song, so it is in the game's own list as long as multiplayer is open.
+static void list_song(struct other *o, bool on) {
+    void *model = songs_model(), *id = text(o->id), *with[2] = { id, o->level }, *last = NULL;
+    if (!model || on == o->listed || (!on && o_level(model, id, m_level_of) != o->level)) return;
+    const int repositories[2] = { f_loaded, f_existing };
+    for (int i = 0; i < 2; i++) {
+        void *from = BS_FIELD(void *, model, repositories[i]), *songs = from ? BS_FIELD(void *, from, f_by_id) : NULL;
+        if (songs && songs != last) call_on(songs, on ? "set_Item" : "Remove", on ? 2 : 1, with);
+        last = songs;
+    }
+    o->listed = on;
+}
+static void forget(struct other *o) {
+    if (o->listed) list_song(o, false);
+    if (o->handle) il2cpp_gchandle_free(o->handle);
+    o->level = NULL, o->handle = 0, o->listed = false;
+}
+static void forget_all(void) { for (int i = 0; i < OTHERS; i++) forget(&g_other[i]), memset(&g_other[i], 0, sizeof(g_other[i])); }
+static struct other *place(const char *id) {  // Its own, or that of the song that has not come up for the longest time.
+    static unsigned clock;
+    struct other *o = other_of(id);
+    if (!o) {
+        o = &g_other[0];
+        for (int i = 1; i < OTHERS; i++) if (g_other[i].used < o->used) o = &g_other[i];
+        forget(o), memset(o, 0, sizeof(*o)), snprintf(o->id, sizeof(o->id), "%s", id);
+    }
+    return o->used = ++clock, o;
+}
+static void *new_level(const char *id, const struct picked *p, const char *note) {
+    static void *cover;  // The picture that the game shows while one loads.
+    void *field = il2cpp_class_get_field_from_name(k_level, "_beatmapBasicDatas"), *thrown = NULL;
+    BsClass *type = field ? il2cpp_class_from_type(il2cpp_field_get_type(field)) : NULL;
+    BsMethod *new = type ? il2cpp_class_get_method_from_name(type, ".ctor", 0) : NULL;
+    void *no_charts = new ? il2cpp_object_new(type) : NULL;
+    if (no_charts) il2cpp_runtime_invoke(new, no_charts, NULL, &thrown);
+    if (!no_charts || thrown) return bs_log("no list for the charts of a song that is not here"), NULL;
+    if (!cover) {
+        void *bars = all_of(k_bar), *sprite = count_of(bars) && ONE(bars, 0) ? BS_FIELD(void *, ONE(bars, 0), f_cover) : NULL;
+        if (bs_alive(sprite)) cover = keep(sprite);
+    }
+    void *media = il2cpp_object_new(k_media), *level = il2cpp_object_new(k_level), *mappers = il2cpp_array_new(k_string, p->mapper[0] ? 1 : 0), *lighters = il2cpp_array_new(k_string, 0);
+    if (!media || !level || !mappers || !lighters) return NULL;
+    BS_CODE(m_media_new, void, void *, void *, void *)(media, bs_alive(cover) ? cover : NULL, NULL, m_media_new);
+    if (p->mapper[0]) BS_SET(mappers, 0x20, text(p->mapper));
+    char name[128], hash[HASH + 1];
+    if (p->name[0]) strcpy(name, p->name);
+    else if (hash_of_id(hash, id)) snprintf(name, sizeof(name), "Custom song %.8s", hash);
+    else snprintf(name, sizeof(name), "Song %.60s", id);
+    int version = -1, rating = 1;  // 1: for everyone
+    bool calculated = false;
+    float bpm = p->bpm, duration = p->duration, zero = 0;
+    void *with[17] = { &version, &calculated, text(id), text(name), text(note), text(p->artist), mappers, lighters, &bpm, &zero, &zero, &zero, &zero, &duration, &rating, media, no_charts };
+    il2cpp_runtime_invoke(m_level_new, level, with, &thrown);
+    return thrown ? bs_log("no stand-in for a song that is not here"), NULL : level;
+}
+static void *stand_in(const char *id) {
+    struct other *o = place(id);
+    if (o->level) return o->level;
+    char hash[HASH + 1];
+    for (int i = 0; !o->song.name[0] && hash_of_id(hash, id) && i < OTHERS; i++) if (g_other[i].song.name[0] && !strcmp(g_other[i].song.hash, hash)) o->song = g_other[i].song;
+    if ((o->level = new_level(id, &o->song, "(not on this PS4)"))) o->handle = il2cpp_gchandle_new(o->level, false);
+    return o->level;
+}
+// An empty chart. The game asks every song of a room for the chart that was picked, also when it only shows the song.
+static bool add_chart(void *level, void *mode, int difficulty) {
+    struct { void *name; } nowhere = { text("") };
+    float speed = 0, offset = 0;
+    int none = 0;
+    void *thrown = NULL, *chart = il2cpp_object_new(k_basic), *with[10] = { &speed, &offset, &nowhere, NULL, &none, &none, &none, &none, BS_FIELD(void *, level, f_mappers), il2cpp_array_new(k_string, 0) };
+    if (chart) il2cpp_runtime_invoke(m_basic_new, chart, with, &thrown);
+    if (!chart || thrown) return bs_log("no empty chart"), false;
+    void *add[3] = { mode, &difficulty, chart };
+    il2cpp_runtime_invoke(m_basic_add, level, add, &thrown);
+    BS_FIELD(void *, level, f_keys) = BS_FIELD(void *, level, f_modes) = NULL;  // The game counts them again.
+    if (thrown) bs_log("the empty chart does not go into the song");
+    return !thrown;
+}
+static bool has_chart(void *level, const char *mode, int difficulty) {
+    for (int i = charts_of(level); i--;) if (g_chart[i].difficulty == difficulty && !strcmp(g_chart[i].mode, mode)) return true;
+    return false;
+}
+// Every ID that comes from the others passes here before the game sees it.
+static void know(void *id) {
+    char name[80];
+    void *model = ours() && g_inside && ascii(id, name, sizeof(name)) && !own_level(name) ? songs_model() : NULL;
+    if (!model) return;
+    struct other *o = other_of(name);
+    if (o_level(model, id, m_level_of)) { if (o) place(name); return; }
+    if (stand_in(name)) o = other_of(name), o->listed = false, list_song(o, true);  // Again, if the game has made its list anew.
+}
+// And with the chart that somebody picked.
+static void know_chart(void *id, void *mode, int difficulty) {
+    char name[80], wanted[48];
+    know(id);
+    struct other *o = ours() && g_inside && ascii(id, name, sizeof(name)) ? other_of(name) : NULL;
+    if (!o || !o->level || !ascii(mode, wanted, sizeof(wanted)) || has_chart(o->level, wanted, difficulty)) return;
+    void *modes = all_of(k_mode);
+    for (uint64_t i = 0; i < count_of(modes); i++) if (bs_alive(ONE(modes, i)) && same(BS_FIELD(void *, ONE(modes, i), f_mode_name), mode)) { add_chart(o->level, ONE(modes, i), difficulty); break; }
+}
+static void remember(const struct picked *p) {
+    char id[80];
+    snprintf(id, sizeof(id), CUSTOM "%s", p->hash);
+    struct other *o = place(id);
+    void *nameless = o->song.name[0] ? NULL : o->level;
+    if (!o->song.name[0]) forget(o), o->song = *p;
+    know(text(id));
+    if (nameless && o->level && o->level != nameless) BS_SET(o->level, f_basic, BS_FIELD(void *, nameless, f_basic)), BS_FIELD(void *, o->level, f_keys) = BS_FIELD(void *, o->level, f_modes) = NULL;  // The charts stay.
+}
+static void *hk_level(void *self, void *id, BsMethod *method) {
+    CAME(LEVEL), g_model = self, BS_KEEP(g_model);
+    void *level = o_level(self, id, method);
+    char name[80], hash[HASH + 1];
+    if (level || !g_inside || !ours() || !ascii(id, name, sizeof(name)) || (!other_of(name) && !hash_of_id(hash, name))) return level;
+    return stand_in(name);
+}
+
+// ---- "Do you have this song?"
+static struct { uint64_t who; int status; } g_known[512];  // What the others have answered, and the game itself about its own songs.
+static uint64_t mark(const char *user, const char *level) {
+    uint64_t sum = 14695981039346656037ull;
+    for (; *user; user++) sum = (sum ^ (uint8_t)*user) * 1099511628211ull;
+    for (sum *= 31; *level; level++) sum = (sum ^ (uint8_t)*level) * 1099511628211ull;
+    return sum;
+}
+static int status_of(const char *user, const char *level) {
+    const uint64_t who = mark(user, level);
+    for (int i = 0; i < 512; i++) if (g_known[i].who == who) return g_known[i].status;
+    return 0;
+}
+static void note_status(const char *user, const char *level, int status) {
+    static unsigned next;
+    const uint64_t who = mark(user, level);
+    int i = 0;
+    while (i < 512 && g_known[i].who != who) i++;
+    if (i == 512) i = (int)(next++ % 512);
+    g_known[i].who = who, g_known[i].status = status;
+}
+static int answer_for(const char *level, int status) {
+    char hash[HASH + 1];
+    if (!own_level(level) && !hash_of_id(hash, level) && !other_of(level)) return status;  // The game knows its own songs best.
+    return can_play(level, !strcmp(g_room.level, level) ? &g_room.chart : NULL) ? OK : NOT_OWNED;
+}
+static void *(*o_entitled)(void *, void *, BsMethod *);
+static void *hk_entitled(void *self, void *id, BsMethod *method) {
+    char level[80];
+    CAME(ENTITLED);
+    int answer = ours() && ascii(id, level, sizeof(level)) ? answer_for(level, -1) : -1;
+    void *task = answer < 0 ? NULL : done(m_entitled, &answer);
+    return task ? task : o_entitled(self, id, method);
+}
+
+// Quick Play is with strangers, and a song that one player can't play holds up everyone. PC and Quest download it. The PS4 can't, so it only watches that song and
+// takes part again in the next one that is here. In a room of friends the game says who doesn't have the song, so that they can take another one.
+static bool g_public, g_missing, g_sits;  // A room of strangers; its song is not here; the player would like to play.
+static void *g_session;
+static void (*o_state)(void *, void *, bool, BsMethod *);
+static void sit(bool out) {
+    if (out == g_missing || !g_session) return;
+    void *name = text(WANTS);
+    g_missing = out;
+    if (out ? !BS_CODE(m_i_have, bool, void *, void *)(g_session, name, m_i_have) : !g_sits) return;  // The player only watches anyway.
+    g_sits = out, o_state(g_session, name, !out, m_state);
+    bs_log(out ? "the room plays a song that is not here: only watching" : "taking part again");
+}
+static void hk_state(void *self, void *name, bool on, BsMethod *method) {
+    char state[40];
+    if (self == g_session && g_missing && ascii(name, state, sizeof(state)) && !strcmp(state, WANTS)) g_sits = on, on = false;  // From the next song on.
+    o_state(self, name, on, method);
+}
+
 static void (*o_pack)(void *, void *, BsMethod *), (*o_unpack)(void *, void *, BsMethod *);
 static void hk_pack(void *self, void *writer, BsMethod *method) {
     void *id = BS_FIELD(void *, self, f_key_level), *other = outside(id);
@@ -293,95 +551,43 @@ static void hk_pack(void *self, void *writer, BsMethod *method) {
     if (other != id) BS_SET(self, f_key_level, id);
 }
 static void hk_unpack(void *self, void *reader, BsMethod *method) {
-    o_unpack(self, reader, method);
+    CAME(UNPACK), o_unpack(self, reader, method);
     void *id = BS_FIELD(void *, self, f_key_level), *own = inside(id);
     if (own != id) BS_SET(self, f_key_level, own);
+    know_chart(own, BS_FIELD(void *, self, f_key_mode), BS_FIELD(int, self, f_key_difficulty));
 }
+static void *g_rpc;  // Where the game's questions and answers for a room go out.
 static void (*o_asked)(void *, void *, void *, BsMethod *), (*o_heard)(void *, void *, void *, int, BsMethod *), (*o_answer)(void *, void *, int, BsMethod *);
-static void hk_asked(void *self, void *user, void *level, BsMethod *method) { o_asked(self, user, inside(level), method); }
-static void hk_heard(void *self, void *user, void *level, int status, BsMethod *method) { o_heard(self, user, inside(level), status, method); }
-static void hk_answer(void *self, void *level, int status, BsMethod *method) { o_answer(self, outside(level), status, method); }
+static void hk_asked(void *self, void *user, void *level, BsMethod *method) { g_rpc = self, BS_KEEP(g_rpc), level = inside(level), know(level), o_asked(self, user, level, method); }
+static void hk_heard(void *self, void *user, void *level, int status, BsMethod *method) {
+    char who[80], what[80];
+    level = inside(level);
+    if (ours() && ascii(user, who, sizeof(who)) && ascii(level, what, sizeof(what))) note_status(who, what, status);
+    o_heard(self, user, level, status, method);
+}
+static void hk_answer(void *self, void *level, int status, BsMethod *method) {
+    char what[80];
+    CAME(ANSWER);
+    if (ours() && ascii(level, what, sizeof(what))) {
+        note_status("", what, status = answer_for(what, status));
+        if (g_public && !strcmp(what, g_room.level)) sit(status != OK);
+    }
+    o_answer(self, outside(level), status, method);
+}
 static void (*o_failed)(void *, void *, BsMethod *), (*o_loaded)(void *, void *, BsMethod *);
 static void hk_failed(void *self, void *level, BsMethod *method) { o_failed(self, outside(level), method); }
 static void hk_loaded(void *self, void *level, BsMethod *method) { o_loaded(self, outside(level), method); }
-
-// ---- Whether a song can be played here. Only for songs that are not the game's own.
-static void *g_model;  // The game's list of all songs.
-static void *(*o_level)(void *, void *, BsMethod *);
-static bool needs_nothing(const char *level) {  // What Noodle Extensions and the like do in a room with several players is not known yet.
-    const struct details *d = details_of(level);
-    for (int i = 0; d && i < d->lines; i++) if (d->line[i].kind == REQUIREMENT && strcmp(d->line[i].text, "Chroma")) return false;
-    return true;
-}
-static void *(*o_entitled)(void *, void *, BsMethod *);
-static void *hk_entitled(void *self, void *id, BsMethod *method) {
-    enum { NOT_OWNED = 1, OK = 3 };
-    char level[80], hash[HASH + 1];
-    if (!ours() || !ascii(id, level, sizeof(level)) || (!own_level(level) && !hash_of_id(hash, level))) return o_entitled(self, id, method);
-    void *model = BS_FIELD(void *, self, f_checker_model);
-    const struct own_song *s = songs_on() ? song_of(level, NULL) : NULL;
-    int answer = s && model && o_level(model, id, m_level_of) && needs_nothing(level) ? OK : NOT_OWNED;
-    void *task = done(m_entitled, &answer);
-    return task ? task : o_entitled(self, id, method);
-}
-
-// ---- A song that others have picked and that is not here: the game shows its name and that you don't have it.
-static struct { struct picked song; void *level; uint32_t handle; } g_other[OTHERS];
-static int g_others;
-static void remember(const struct picked *p) {
-    int i = 0;
-    while (i < OTHERS && strcmp(g_other[i].song.hash, p->hash)) i++;
-    if (i < OTHERS && g_other[i].song.name[0]) return;  // Known already.
-    if (i == OTHERS) i = g_others++ % OTHERS;
-    if (g_other[i].handle) il2cpp_gchandle_free(g_other[i].handle);
-    g_other[i].song = *p, g_other[i].level = NULL, g_other[i].handle = 0;
-}
-static void *stand_in(const char *id, const char *hash) {
-    int i = 0;
-    while (i < OTHERS && strcmp(g_other[i].song.hash, hash)) i++;
-    if (i == OTHERS) {
-        struct picked unknown = { 0 };
-        strcpy(unknown.hash, hash), remember(&unknown);
-        for (i = 0; i < OTHERS && strcmp(g_other[i].song.hash, hash);) i++;
-        if (i == OTHERS) return NULL;
+static void (*o_selected)(void *, void *, void *, BsMethod *), (*o_cleared)(void *, void *, BsMethod *);
+static void hk_selected(void *self, void *user, void *key, BsMethod *method) {
+    CAME(SELECTED), g_rpc = self, BS_KEEP(g_rpc);
+    if (ours() && key && ascii(BS_FIELD(void *, key, f_key_level), g_room.level, sizeof(g_room.level))) {
+        ascii(BS_FIELD(void *, key, f_key_mode), g_room.chart.mode, sizeof(g_room.chart.mode)), g_room.chart.difficulty = BS_FIELD(int, key, f_key_difficulty);
+        const int status = status_of("", g_room.level);
+        sit(g_public && answer_for(g_room.level, status ? status : OK) != OK);
     }
-    if (g_other[i].level) return g_other[i].level;
-    const struct picked *p = &g_other[i].song;
-    static void *cover, *nothing;  // The picture that the game shows while one loads; and no modes at all.
-    if (!nothing) {
-        void *field = il2cpp_class_get_field_from_name(k_level, "_beatmapBasicDatas"), *thrown = NULL;
-        BsClass *type = field ? il2cpp_class_from_type(il2cpp_field_get_type(field)) : NULL;
-        BsMethod *new = type ? il2cpp_class_get_method_from_name(type, ".ctor", 0) : NULL;
-        void *made = new ? il2cpp_object_new(type) : NULL;
-        if (made) il2cpp_runtime_invoke(new, made, NULL, &thrown);
-        if (!made || thrown) return NULL;
-        nothing = keep(made);
-        void *bars = BS_CODE(m_all, void *, void *)(il2cpp_type_get_object(il2cpp_class_get_type(k_bar)), m_all);
-        void *sprite = bars && BS_FIELD(uint64_t, bars, 0x18) ? BS_FIELD(void *, BS_FIELD(void *, bars, 0x20), f_cover) : NULL;
-        if (bs_alive(sprite)) cover = keep(sprite);
-    }
-    void *media = il2cpp_object_new(k_media), *level = il2cpp_object_new(k_level), *mappers = il2cpp_array_new(k_string, p->mapper[0] ? 1 : 0), *lighters = il2cpp_array_new(k_string, 0), *thrown = NULL;
-    if (!media || !level || !mappers || !lighters) return NULL;
-    BS_CODE(m_media_new, void, void *, void *, void *)(media, bs_alive(cover) ? cover : NULL, NULL, m_media_new);
-    if (p->mapper[0]) BS_SET(mappers, 0x20, text(p->mapper));
-    char name[128];
-    if (p->name[0]) strcpy(name, p->name); else snprintf(name, sizeof(name), "Custom song %.8s", hash);
-    int version = 0, rating = 0;
-    bool calculated = false;
-    float bpm = p->bpm, duration = p->duration, zero = 0;
-    void *with[17] = { &version, &calculated, text(id), text(name), text(p->sub), text(p->artist), mappers, lighters, &bpm, &zero, &zero, &zero, &zero, &duration, &rating, media, nothing };
-    il2cpp_runtime_invoke(m_level_new, level, with, &thrown);
-    if (thrown) return NULL;
-    g_other[i].level = level, g_other[i].handle = il2cpp_gchandle_new(level, false);
-    return level;
+    o_selected(self, user, key, method);
 }
-static void *hk_level(void *self, void *id, BsMethod *method) {
-    g_model = self, BS_KEEP(g_model);
-    void *level = o_level(self, id, method);
-    char name[80], hash[HASH + 1];
-    if (level || !g_inside || !songs_on() || !ascii(id, name, sizeof(name)) || !hash_of_id(hash, name)) return level;
-    return stand_in(name, hash);
-}
+static void hk_cleared(void *self, void *user, BsMethod *method) { g_room.level[0] = 0, sit(false), o_cleared(self, user, method); }
 
 // ---- The song list in multiplayer: with the tab for custom songs, and with the pack of OrBeats when the room allows only some packs.
 struct mask { uint64_t part[4]; };
@@ -406,6 +612,8 @@ static void hk_lists(void *self, struct mask packs, void *pack, int category, bo
     o_lists(self, packs, pack, category, hide, tab, method);
 }
 
+#include "play.h"
+
 // ---------------------------------------------------------------- messages
 
 static uint8_t g_wait[3 * PART], g_mine[PART];
@@ -417,7 +625,7 @@ static void pick(void *key) {
     char level[80], mode[48];
     g_picked.n = 0, g_picked.full = false;
     const struct own_song *s = key && songs_on() && ascii(BS_FIELD(void *, key, f_key_level), level, sizeof(level)) ? song_of(level, NULL) : NULL;
-    void *song = s && g_model ? o_level(g_model, BS_FIELD(void *, key, f_key_level), m_level_of) : NULL;
+    void *song = s && songs_model() ? o_level(g_model, BS_FIELD(void *, key, f_key_level), m_level_of) : NULL;
     if (!song || !ascii(BS_FIELD(void *, key, f_key_mode), mode, sizeof(mode))) return;
     memset(&p, 0, sizeof(p));
     strcpy(p.hash, s->hash), strcpy(p.mode, mode), p.difficulty = BS_FIELD(uint32_t, key, f_key_difficulty);
@@ -426,17 +634,9 @@ static void pick(void *key) {
     if (mappers && BS_FIELD(uint64_t, mappers, 0x18)) utf8(BS_FIELD(void *, mappers, 0x20), p.mapper, sizeof(p.mapper));
     p.bpm = BS_FIELD(float, song, f_bpm), p.duration = BS_FIELD(float, song, f_duration);
     const struct details *d = details_of(level);
-    BS_CODE(m_keys, void *, void *)(song, m_keys);  // Fills the array.
-    void *keys = BS_FIELD(void *, song, f_keys);
     bool own = false;
-    const size_t step = keys ? (size_t)il2cpp_array_element_size(BS_FIELD(void *, keys, 0)) : 0;
-    for (uint64_t i = 0; keys && i < BS_FIELD(uint64_t, keys, 0x18) && p.styles < STYLES; i++) {
-        char *one = (char *)keys + 0x20 + step * i, name[48];
-        void *of = BS_FIELD(void *, one, f_id_mode - 0x10);
-        const uint32_t difficulty = BS_FIELD(uint32_t, one, f_id_difficulty - 0x10);
-        if (!of || !ascii(BS_FIELD(void *, of, f_mode_name), name, sizeof(name)) || strcmp(name, mode)) continue;
-        own |= difficulty == p.difficulty, p.style[p.styles++].difficulty = (uint8_t)difficulty;
-    }
+    for (int i = 0, n = charts_of(song); i < n && p.styles < STYLES; i++)
+        if (!strcmp(g_chart[i].mode, mode)) own |= g_chart[i].difficulty == (int)p.difficulty, p.style[p.styles++].difficulty = (uint8_t)g_chart[i].difficulty;
     if (!own && p.styles < STYLES) p.style[p.styles++].difficulty = (uint8_t)p.difficulty;  // The servers want at least this one.
     for (int i = 0; i < p.styles; i++) {
         const struct diff *of = diff_of(d, mode, p.style[i].difficulty);
@@ -458,14 +658,16 @@ static void tell_who(void) {
     struct out part = { room, 0, sizeof(room), false };
     write_player(&part, PLAYS_AS), add_part(&g_send, &part);
 }
-static void heard(const char *message, struct in *content) {
+static void heard(const char *message, struct in *content, bool server) {
     static struct picked p;
-    if (!strcmp(message, "MpBeatmapPacket")) { if (read_picked(content, &p) && !song_of(NULL, p.hash)) remember(&p); }
-    else if (!strcmp(message, "GetMpPlayerData")) tell_who();
+    if (!strcmp(message, "MpBeatmapPacket")) { if (read_picked(content, &p) && (!songs_on() || !song_of(NULL, p.hash))) remember(&p); }
+    else if (!strcmp(message, "GetMpPlayerData") && songs_on()) tell_who();
+    else if (server && !strcmp(message, "MpNodePoseSyncStatePacket")) hear_rates(false, content);
+    else if (server && !strcmp(message, "MpScoreSyncStatePacket")) hear_rates(true, content);
 }
 static void (*o_receive)(void *, void *, void *, int, BsMethod *);
 static void hk_receive(void *self, void *from, void *reader, int how, BsMethod *method) {
-    void *data = reader && self == g_players && songs_on() ? BS_FIELD(void *, reader, f_data) : NULL;
+    void *data = reader && self == g_players ? BS_FIELD(void *, reader, f_data) : NULL;
     if (data) {
         const int at = BS_FIELD(int, reader, f_position), end = BS_FIELD(int, reader, f_size);
         if (at >= 0 && end > at && (uint64_t)end <= BS_FIELD(uint64_t, data, 0x18)) each_message(&BS_FIELD(uint8_t, data, 0x20 + at), (size_t)(end - at), heard);
@@ -489,7 +691,10 @@ static void hk_flush(void *self, BsMethod *method) {
 }
 static void (*o_begin)(void *, int, void *, BsMethod *), (*o_joined)(void *, void *, BsMethod *);
 static void hk_begin(void *self, int type, void *players, BsMethod *method) {
+    sit(false);
     g_send.n = 0, g_picked.n = 0, g_players = ours() ? players : NULL, BS_KEEP(g_players);
+    g_session = ours() ? self : NULL, BS_KEEP(g_session), g_room.level[0] = g_started[0] = 0;
+    memset(g_rate, 0, sizeof(g_rate)), memset(g_known, 0, sizeof(g_known));
     if (ours()) {
         // The last room's round must not count in this one.
         static const char *const over[] = { "finished_level", "was_active_at_level_start", "is_active" };
@@ -510,7 +715,7 @@ static void hk_open(void *self, bool first, bool added, bool enabling, BsMethod 
     void *status = BS_FIELD(void *, self, f_status), *config = status ? BS_FIELD(void *, status, f_config) : NULL;
     if (added && config && BS_FIELD(void *, config, 0) == k_config) {
         const int before = g_used;
-        use_server(config), g_inside = true, g_said = false;
+        use_server(config), g_inside = true, g_said = false, g_model = NULL, g_ways = 0;
         if (ours()) find_songs();
         // The game asked PSN who plays when it started, or will not ask again. It gets a new answer now.
         void *unified = BS_FIELD(void *, self, f_unified), *model = (ours() || before != g_used) && unified ? BS_FIELD(void *, unified, f_gamelift) : NULL, *thrown = NULL;
@@ -530,11 +735,13 @@ static void hk_open(void *self, bool first, bool added, bool enabling, BsMethod 
 }
 static void hk_leave(void *self, bool removed, bool disabling, BsMethod *method) {
     o_leave(self, removed, disabling, method);
-    if (removed) g_inside = false, g_players = NULL, g_send.n = 0, g_picked.n = 0;
+    if (!removed || !g_inside) return;
+    if (ours() && g_session) log_ways();
+    sit(false), forget_all(), g_inside = g_public = false, g_players = g_session = NULL, g_send.n = 0, g_picked.n = 0;
 }
 static bool (*o_status_valid)(void *, BsMethod *), (*o_quick_valid)(void *, BsMethod *);
 static bool hk_status_valid(void *self, BsMethod *method) { return g_new_status ? g_new_status = false : o_status_valid(self, method); }
-static bool hk_quick_valid(void *self, BsMethod *method) { return g_new_quick ? g_new_quick = false : o_quick_valid(self, method); }
+static bool hk_quick_valid(void *self, BsMethod *method) { return ours() || g_new_quick ? g_new_quick = false : o_quick_valid(self, method); }  // Another server is asked every time.
 // Quick Play brings together only players who chose the same. PC and Quest offer all difficulties at once, and begin with that.
 static void (*o_quick)(void *, void *, void *, BsMethod *), (*o_select)(void *, int, BsMethod *);
 static void hk_quick(void *self, void *given, void *settings, BsMethod *method) {
@@ -605,6 +812,7 @@ static void hk_ask(void *self, void *version, int service, void *user, struct so
 static void *(*o_session)(void *, void *, void *, struct songs_asked, struct room_asked, void *, void *, void *, BsMethod *);
 static void *hk_session(void *self, void *tokens, void *user, struct songs_asked songs, struct room_asked room, void *secret, void *code, void *cancel, BsMethod *method) {
     void *flag = BS_FIELD(void *, self, f_account_flag);
+    g_public = ours() && !(code && BS_FIELD(int, code, 0x10)) && !(secret && BS_FIELD(int, secret, 0x10));
     if (ours()) {
         bs_log("looking for a room: %s", code && BS_FIELD(int, code, 0x10) ? "with a code" : secret && BS_FIELD(int, secret, 0x10) ? "a new one" : "any");
         if (flag && BS_FIELD(bool, flag, f_account_on)) BS_FIELD(bool, flag, f_account_on) = false, bs_log("no Meta account is asked for");
@@ -632,13 +840,13 @@ static bool start(void) {
     MORE_IL2CPP(X)
 #undef X
 #define X(id, cls, name) ok = (f_##id = bs_field(cls, name)) >= 0 && ok;
-    FIELDS(X)
+    FIELDS(X) PLAY_FIELDS(X) CROWD_FIELDS(X)
 #undef X
 #define X(id, cls, name, argc) ok = (m_##id = bs_method(cls, name, argc)) != NULL && ok;
-    METHODS(X)
+    METHODS(X) PLAY_METHODS(X) CROWD_METHODS(X)
 #undef X
 #define X(id, name) ok = (k_##id = bs_class(name)) != NULL && ok;
-    CLASSES(X)
+    CLASSES(X) PLAY_CLASSES(X) CROWD_CLASSES(X)
 #undef X
     if (!ok) return false;
 #define ON(id) (void *)hk_##id, (void **)&o_##id
@@ -657,7 +865,30 @@ static bool start(void) {
     (void)bs_hook("MenuRpcManager", "InvokeSetIsEntitledToLevel", 3, ON(heard)),
     (void)bs_hook("MenuRpcManager", "LevelLoadError", 1, ON(failed)),
     (void)bs_hook("MenuRpcManager", "LevelLoadSuccess", 1, ON(loaded)),
-    (void)bs_hook(LISTS, "Setup", 5, ON(lists));
+    (void)bs_hook(LISTS, "Setup", 5, ON(lists)),
+    (void)bs_hook("MenuRpcManager", "InvokeSetSelectedBeatmap", 2, ON(selected)),
+    (void)bs_hook("MenuRpcManager", "InvokeClearSelectedBeatmap", 1, ON(cleared)),
+    (void)bs_hook(SESSION_MANAGER, "SetLocalPlayerState", 2, ON(state)),
+    (void)bs_hook("MultiplayerLevelFinishedController", "HandleRpcLevelFinished", 2, ON(finished)),
+    (void)bs_hook(LOBBY_STATE, "HandleMenuRpcManagerCancelledLevelStart", 1, ON(cancelled)),
+    (void)bs_hook(LOBBY_FLOW, "HandleServerPlayerListViewControllerSelectSuggestedBeatmap", 1, ON(suggested)),
+    (void)bs_hook(SETUP_VIEW, "SetPlayersMissingLevelText", 1, ON(missing)),
+    (void)bs_hook("MultiplayerUnavailableReasonMethods", "TryGetMultiplayerUnavailableReason", 2, ON(unavailable)),
+    (void)bs_hook("ConnectionFailedReasonMethods", "LocalizedKey", 1, ON(words)),
+    (void)bs_hook("MultiplayerPlacementErrorCodeMethods", "ToConnectionFailedReason", 1, ON(reason)),
+    (void)bs_hook("NetworkUtility", "GetHashedUserId", 2, ON(hashed)),
+    (void)bs_hook(INTRO, "BindTimeline", 0, ON(bind_intro)),
+    (void)bs_hook(INTRO, "PlayIntroAnimation", 2, ON(intro)),
+    (void)bs_hook(INTRO, "TransitionToAfterIntroAnimationState", 0, ON(skip_intro)),
+    (void)bs_hook("MultiplayerOutroAnimationController", "BindOutroTimeline", 0, ON(bind_outro)),
+    (void)bs_hook("MultiplayerOutroAnimationController", "BindRingsAndAudio", 4, ON(rings)),
+    (void)bs_hook("MultiplayerResultsPyramidView", "SetupResults", 3, ON(pyramid)),
+    (void)bs_hook(RING, "Resize", 0, ON(ring)),
+    (void)bs_hook("CreateServerFormController", "Setup", 2, ON(create)),
+    (void)bs_hook("CreateServerFormController", "get_formData", 0, ON(form)),
+    (void)bs_hook("MultiplayerLobbyController", "ActivateMultiplayerLobby", 0, ON(lobby)),
+    (void)bs_hook(DIFF_TEXT, "AnimateScoreDiff", 1, ON(diff)),
+    (void)bs_hook(POSE_LIMIT, "RestrictPose", 7, ON(pose));
     return bs_hook(MODE, "DidActivate", 3, ON(open)) &&
            bs_hook(MODE, "DidDeactivate", 2, ON(leave)) &&
            bs_hook("PS4PSPlusHelper", "GetPremiumStatusAsync", 1, ON(plus)) &&
@@ -681,6 +912,8 @@ static bool start(void) {
            bs_hook("MenuRpcManager", "InvokeGetIsEntitledToLevel", 2, ON(asked)) &&
            bs_hook("MenuRpcManager", "SetIsEntitledToLevel", 2, ON(answer)) &&
            bs_hook("NetworkPlayerEntitlementChecker", "GetEntitlementStatus", 1, ON(entitled)) &&
-           bs_hook("BeatmapLevelsModel", "GetBeatmapLevel", 1, ON(level));
+           bs_hook("BeatmapLevelsModel", "GetBeatmapLevel", 1, ON(level)) &&
+           bs_hook(LOADER, "Tick", 0, ON(tick)) &&
+           bs_hook("MenuTransitionsHelper", "StartMultiplayerLevel", 14, ON(play));
 }
 ORB_MOD("BeatTogether", start, &where, &called, &custom)

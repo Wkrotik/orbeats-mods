@@ -5,6 +5,7 @@
 #include "songs.h"
 #define ORB_UNLOADED() songs_remove()
 #include "list.h"
+#include "orbeats_room.h"
 
 ORB_SWITCH(own_tab, "Tab for your songs", true)
 ORB_SWITCH(labels, "Difficulty names from the map", true)
@@ -254,6 +255,7 @@ static void hk_install(void *self, BsMethod *method) {
     o_install(self, method);
 }
 static void hk_sabers(void *self, BsMethod *method) {
+    if (of_other(self)) { o_sabers(self, method); return; }
     void *init = BS_FIELD(void *, self, f_init);
     if (g_one_saber >= 0 && init) BS_FIELD(bool, init, f_one) = g_one_saber;
     g_one_saber = -1;
@@ -285,6 +287,7 @@ static bool start(void) {
     GAME_FIELDS(X)
 #undef X
     if (!ok || !bs_hook("GameplayCoreInstaller", "InstallBindings", 0, (void *)hk_install, (void **)&o_install)) { bs_log("maps cannot change the sabers or lines"); return true; }
+    if (!room_ready()) bs_log("cannot tell the sabers of other players from yours");
     if (!bs_hook("SaberManager", "Start", 0, (void *)hk_sabers, (void **)&o_sabers)) bs_log("maps cannot change the number of sabers");
     if (!bs_hook("BeatLineManager", "HandleNoteWasSpawned", 1, (void *)hk_line, (void **)&o_line)) bs_log("maps cannot hide rotation lines");
     return true;

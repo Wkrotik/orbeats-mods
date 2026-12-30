@@ -926,6 +926,56 @@ static void test_scenery(void) {
 }
 
 static void game_nothing(void *self, void *mi) { (void)self, (void)mi; }
+
+// A room: the notes and walls of another player have a movement of their own, and nothing of the map changes them.
+static char *other_provider;
+static int inits;
+static void game_mv_init(void *self, float a, float b, float njs, float c, float bpm, int type, float value, mv_vec3 centre, mv_vec3 forward, void *mi) {
+    (void)a, (void)b, (void)c, (void)bpm, (void)type, (void)value, (void)centre, (void)forward, (void)mi;
+    ME_F(self, MV_NJS) = njs, inits++;
+}
+static void start_provider(void *provider, float njs) { hk_MvInit(provider, 4, 18, njs, 0, 100, 0, 0, (mv_vec3){ 0, 0, 0 }, (mv_vec3){ 0, 0, 1 }, NULL); }
+static void game_other_notes(void *self, void *a, void *b, void *c, void *d, void *e, void *f, void *g, void *provider, void *mi) {
+    assert(self && a == (void *)1 && b == (void *)2 && c == (void *)3 && d == (void *)4 && e == (void *)5 && f == (void *)6 && g == (void *)7 && !mi);
+    start_provider(provider, 11);
+}
+static void game_note_init(void *self, void *data, void *spawn, float end, float scale, int look, int random, void *mi) {
+    (void)self, (void)data, (void)spawn, (void)mi;
+    assert(end == 5 && scale == .5f && look == 1 && !random), inits++;
+}
+static void game_wall_init(void *self, void *data, void *spawn, void *mi) { (void)self, (void)data, (void)spawn, (void)mi, inits++; }
+static void game_seen(void *self, void *mi) { (void)self, (void)mi, inits++; }
+static void test_room(void) {
+    char *mine = new_thing("VariableMovementDataProvider"), *manager = new_thing("MultiplayerConnectedPlayerBeatmapObjectManager");
+    other_provider = new_thing("VariableMovementDataProvider");
+    o_MvInit = game_mv_init, o_OtherNotes = game_other_notes, g_nx_noodle = true;
+#define OTHERS() hk_OtherNotes(manager, (void *)1, (void *)2, (void *)3, (void *)4, (void *)5, (void *)6, (void *)7, other_provider, NULL)
+    start_provider(mine, 20), assert(g_mv.real == mine && g_mv.njs == 20);
+    g_nlinks = 1, OTHERS(), assert(g_mv.real == mine && g_mv.njs == 20 && g_nlinks == 1 && ME_F(other_provider, MV_NJS) == 11 && inits == 2 && !g_mv_other);
+    OTHERS(), start_provider(mine, 21), assert(g_mv.real == mine && g_mv.njs == 21 && !g_nlinks);  // The other one was there first.
+
+    o_NxNoteInit = game_note_init, o_ChObstInit = game_wall_init, o_AnNoteUpdate = o_PfObstUpdate = o_NxNoteMissed = game_seen, inits = 0, g_mv.nclone = 1;
+    const char *const notes[] = { "MultiplayerConnectedPlayerGameNoteController", "MultiplayerConnectedPlayerBombNoteController" };
+    for (int i = 0; i < 2; i++) {
+        char *note = new_thing(notes[i]), *data = new_thing("NoteData"), *move = new_thing("NoteMovement");
+        struct nx_entry e = { .key = data, .flags = NX_F_FAKE | NX_F_NJS | NX_F_LOOK, .njs = 40 };  // As if an old note had been in the same place.
+        nx_tab_put(&e);
+        *(void **)(note + NX_NC_NOTE_DATA) = data, *(void **)(note + NC_MOVEMENT) = move, *(void **)(move + NM_PROVIDER) = other_provider;
+        hk_NxNoteInit(note, data, NULL, 5, .5f, 1, 0, NULL), hk_AnNoteUpdate(note, NULL), hk_NxNoteMissed(note, NULL);
+        assert(inits == 3 && *(void **)(move + NM_PROVIDER) == other_provider), inits = 0;
+    }
+    char *wall = new_thing("MultiplayerConnectedPlayerObstacleController"), *data = new_thing("ObstacleData");
+    struct nx_entry e = { .key = data, .flags = NX_F_FAKE | NX_F_NJS, .njs = 40 };
+    nx_tab_put(&e);
+    *(void **)(wall + OC_DATA) = data, *(void **)(wall + OC_PROVIDER) = other_provider, ME_F(wall, OC_BOUNDS + 0xC) = 3;
+    hk_ChObstInit(wall, data, NULL, NULL), hk_PfObstUpdate(wall, NULL);
+    assert(inits == 2 && *(void **)(wall + OC_PROVIDER) == other_provider && ME_F(wall, OC_BOUNDS + 0xC) == 3);
+    assert(!of_another(new_thing("GameNoteController")) && !of_another(mine) && !of_another(NULL) && of_another(wall));
+
+    g_nlinks = 1, inits = 0, o_ClockGone = game_seen, hk_ClockGone(new_thing("AudioTimeSyncController"), NULL), assert(!g_nlinks && inits == 1);  // Nobody can pause there, so this is the end.
+    memset(&g_mv, 0, sizeof g_mv), o_MvInit = NULL, o_OtherNotes = NULL, o_NxNoteInit = NULL, o_ChObstInit = NULL, o_AnNoteUpdate = o_PfObstUpdate = o_NxNoteMissed = o_ClockGone = NULL;
+#undef OTHERS
+}
 static void test_player(void) {
     char *provider = new_thing("Provider"), *pt = new_thing("PlayerTransforms"), *origin = new_thing("Transform"), *room = new_thing("Transform"), *head = new_thing("Transform");
     char *manager = new_thing("PlayerVRControllersManager"), *left = new_thing("VRController"), *pause = new_thing("PauseController");
@@ -1043,6 +1093,7 @@ static void test_more(void) {
     test_fog_and_materials();
     test_objects_in_flight();
     test_scenery();
+    test_room();
     test_player();
     test_carried();
     g_muted = muted, g_nx_noodle = g_nx_chroma = false, memset(&g_tr, 0, sizeof g_tr), m_FindObjectsOfTypeAll = NULL;

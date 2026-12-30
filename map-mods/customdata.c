@@ -2837,6 +2837,7 @@ static void hk_NxNoteCut(void *self, void *nc, void *info, void *mi) {
 typedef void (*NxNoteVoid_t)(void *self, void *mi);
 static NxNoteVoid_t o_NxNoteMissed, o_NxNoteStartJump;
 static void hk_NxNoteMissed(void *self, void *mi) {
+    if (of_another(self)) { o_NxNoteMissed(self, mi); return; }
     const struct nx_entry *e = nx_of_controller(self);
     nx_event(e && (e->flags & NX_F_FAKE) ? "passed (fake, no miss)" : "MISSED", self, e, NULL);
     if (e && (e->flags & NX_F_FAKE)) return;
@@ -2973,6 +2974,14 @@ static void mv_apply_wall(void *ctl, const struct nx_entry *e) {
 //     Vector3 centerPosition, Vector3 forwardVector)
 // VERIFIED: xmm0..xmm4 the five floats, esi the type, xmm5 the value, xmm6/xmm7 the centre, the forward vector on the
 //   stack; the first 15 bytes are pushes and two AVX register instructions.
+// Each other player in a room has such an object too. The constructor of what holds their notes starts it, so it is known by then.
+static void *g_mv_other;  // only compared
+static void (*o_OtherNotes)(void *self, void *init, void *events, void *notes, void *heads, void *links, void *bombs, void *walls, void *provider, void *mi);
+static void hk_OtherNotes(void *self, void *init, void *events, void *notes, void *heads, void *links, void *bombs, void *walls, void *provider, void *mi) {
+    g_mv_other = provider;
+    o_OtherNotes(self, init, events, notes, heads, links, bombs, walls, provider, mi);
+    g_mv_other = NULL;
+}
 typedef void (*MvInit_t)(void *self, float start_half, float max_half, float njs, float min_rel, float bpm, int type, float value,
                          mv_vec3 centre, mv_vec3 forward, void *mi);
 static MvInit_t o_MvInit;
@@ -3768,6 +3777,7 @@ static void pf_thin(void *self, const struct nx_entry *e) {
 static void hk_MvInit(void *self, float start_half, float max_half, float njs, float min_rel, float bpm, int type, float value,
                       mv_vec3 centre, mv_vec3 forward, void *mi) {
     o_MvInit(self, start_half, max_half, njs, min_rel, bpm, type, value, centre, forward, mi);
+    if (self && self == g_mv_other) return;
     en_tracked_reset();
     g_ds_reset = true;
     ch_light_reset();
@@ -4237,6 +4247,7 @@ static void mr_note_frame(void *self);
 // The mod replaces the game's turning of a note towards the player for every note of a Noodle map (the transpiler of
 // NoteJumpNoodlifier), also for a note without custom data.
 static void hk_AnNoteUpdate(void *self, void *mi) {
+    if (of_another(self)) { o_AnNoteUpdate(self, mi); return; }
     g_nl_time = -1;
     if (g_nx_noodle && self && g_nx_count && g_tk.nev) {
         // The mod gives NoteJump another time (NoteJumpTimeAdjust: time * jump duration). The game takes the song's time from the start of the jump,
@@ -4629,6 +4640,7 @@ static void hk_NxPlayerXf(void *self, void *mi) {
 static const struct nx_entry *g_sl_chain;  // the chain whose links are being made right now (see hk_SlBurst)
 static unsigned g_sl_links;
 static void hk_NxNoteInit(void *self, void *data, void *spawn, float end_rotation, float scale, int look, int random, void *mi) {
+    if (of_another(self)) { o_NxNoteInit(self, data, spawn, end_rotation, scale, look, random, mi); return; }
     const struct nx_entry *e = data ? nx_tab_get(data) : NULL;
     if (g_sl_chain && data && !e) {
         struct nx_entry link = *g_sl_chain;
@@ -4788,6 +4800,7 @@ static float hk_NxObstLen(void *self, void *mi) {
     return o_NxObstLen(self, mi);
 }
 static void hk_ChObstInit(void *self, void *data, void *spawn, void *mi) {
+    if (of_another(self)) { ch_obst_orig(self, data, spawn, mi, NULL); return; }
     uint64_t t0 = pf_tsc();
     ch_obst_init(self, data, spawn, mi);
     const struct nx_entry *e = self && data && g_nx_count && g_nx_noodle ? nx_tab_get(data) : NULL;
@@ -4975,6 +4988,7 @@ static void an_wall(void *self, void *data, void *pv, const struct nx_entry *e) 
 typedef void (*PfObstUpdate_t)(void *self, void *mi);
 static PfObstUpdate_t o_PfObstUpdate;
 static void hk_PfObstUpdate(void *self, void *mi) {
+    if (of_another(self)) { o_PfObstUpdate(self, mi); return; }
     uint64_t t0 = pf_tsc();
     // A level that raises the spawn-ahead time makes every wall that early (see hk_MvInit). On PC a wall exists only
     // from its own start, half a jump and the 0.5 s of the first movement before its time. Until then the wall is
