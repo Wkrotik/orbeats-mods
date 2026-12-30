@@ -1,7 +1,7 @@
 {
   "name": "Replays",
   "author": "HyperNfs",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Records every song you finish. A Replay button next to Play shows it again, from where you stood or from outside. Jump back and forth with the triggers, change the speed, and choose where you watch from. Experimental: ask the PS4 to save a video to the Capture Gallery while you watch. Off by default; not yet verified on PS4.",
   "license": "GPL-3.0-only",
   "origin": "",

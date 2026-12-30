@@ -607,12 +607,13 @@ static void character_draw(void *camera, bool song, double now) {
     avatar_arrives(own);
     if (g_body_failed || !strcmp(g_pick[CHARACTER].now, ORB_NO_CHARACTER)) return;
     void *left = g_hands[song][0].obj, *right = g_hands[song][1].obj;
-    if (!song && (!shown(left) || !shown(right))) {  // The first menu switches its controllers on after everything else.
-        static double asked;
-        if (now >= asked && now - asked < 0.5) return;
+    static double asked, wait = 0.5;
+    if (song || (shown(left) && shown(right))) wait = 0.5;
+    else if (now < asked || now - asked >= wait) {  // The first menu switches its controllers on after everything else, and every menu has its own.
         asked = now;
         menu_hands();
         left = g_hands[0][0].obj, right = g_hands[0][1].obj;
+        wait = shown(left) || shown(right) ? fmin(wait * 2, 4) : 0.5;  // One stays off: looking takes a moment, so less and less often.
     }
     const bool have[2] = { shown(left), shown(right) };
     if (!bs_alive(camera) || (!have[0] && !have[1])) return;  // paused or loading: it stands still

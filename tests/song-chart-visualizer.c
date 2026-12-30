@@ -44,6 +44,8 @@ int main(void) {
     GAME("GameplayCoreInstaller", "InstallBindings", (void *, void *), installer, NULL), assert(g_notes == 101);
     AT_TIME(0), assert(!menu_count);  // The display is not there yet.
     GAME("ScoreUIController", "Start", (void *, void *), score, NULL), AT_TIME(0), assert(g_built && bs_alive(g_screen.go) && g_picture.sprite);
+    assert(menu_writers == MARKS + 2);  // The numbers and the warning are only texts: nothing writes a score there.
+    assert(MENU(g_cursor).w == 3 && MENU(g_cursor).h == 3 && MENU(g_cursor).parent == g_screen.tr);
     // 0-10: nothing, then 26 notes in 25 s, 25 in 25 s, 25 in 2.5 s, 25 in 1.25 s, the end.
     assert(g_parts == 6 && g_part[1].nps == 26.0f / 25 && g_part[1].from == 10 && g_part[1].to == 35 && g_part[2].nps == 1 && g_hardest == 4 && fabsf(g_part[4].nps - 20) < 0.01f && g_part[5].to == 100);
     for (int i = 0; i < g_parts; i++) { const struct vec2 d = dot_of(i); assert(d.x > 0 && d.x < WIDE && d.y > 0 && d.y < HIGH && g_pixels[(int)d.y * WIDE + (int)d.x] >> 24 > 200); }

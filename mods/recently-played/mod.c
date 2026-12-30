@@ -26,7 +26,7 @@ _Static_assert(sizeof(g_keep) / sizeof(*g_keep) == sizeof(keep_values) / sizeof(
     X(setup, "GameplayCoreInstaller", "_sceneSetupData") X(level, "GameplayCoreSceneSetupData", "beatmapLevel") X(level_id, "BeatmapLevel", "levelID")
 #define METHODS(X) \
     X(level_of, "BeatmapLevelsModel", "GetBeatmapLevel", 1) X(pack_new, "BeatmapLevelPack", ".ctor", 8) X(show, LISTS, "ShowPacksInSecondChildController", 1) X(selected, TABS, "get_selectedLevelCategory", 0) \
-    X(tab_new, TAB, ".ctor", 0) X(place, "UnityEngine.Transform", "set_localPosition_Injected", 1)
+    X(tab_new, TAB, ".ctor", 0) X(place, "UnityEngine.Transform", "set_localPosition_Injected", 1) X(pivot_of, "UnityEngine.RectTransform", "get_pivot", 0)
 #define CLASSES(X) X(tab, TAB) X(category, "SelectLevelCategoryViewController/LevelCategory") X(pack, "BeatmapLevelPack") X(level, "BeatmapLevel")
 #define X(id, cls, name) static int f_##id;
 FIELDS(X)
@@ -138,8 +138,10 @@ static void hk_tabs_shown(void *self, bool first, bool added, bool enabling, BsM
     static void *wide;
     void *icons = BS_FIELD(void *, self, f_icons);
     if (g_tabs > 4 && wide != self && bs_alive(icons)) {  // There is room for four.
-        const struct vec3 at = { 45, -7.5f, 0 };
-        CALL(size, void, (void *, struct vec2), CALL(comp_tr, void *, (void *), self), (struct vec2){ 45, 15 });
+        void *tr = CALL(comp_tr, void *, (void *), self);
+        const struct vec2 from = CALL(pivot_of, struct vec2, (void *), tr);  // The game moves it to the middle after the page was open once.
+        const struct vec3 at = { 45 * (1 - from.x), 15 * (0.5f - from.y), 0 };  // The right edge, halfway up.
+        CALL(size, void, (void *, struct vec2), tr, (struct vec2){ 45, 15 });
         CALL(place, void, (void *, const struct vec3 *), CALL(comp_tr, void *, (void *), icons), &at);
         wide = self;
     }

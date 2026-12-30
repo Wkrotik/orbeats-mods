@@ -26,6 +26,10 @@ static void show_packs(void *self, void *packs) {
     GAME("HMUI.ScrollView", "ScrollTo", (void *, float, bool, void *), self, 0.f, false, NULL);  // As the game's list does.
 }
 static void scroll(void *self, float to, bool animated) { (void)self, (void)to, (void)animated; scrolls++; }
+static struct vec2 tabs_pivot = { 0, 1 };
+static struct vec3 put_at;
+static struct vec2 pivot_now(void *tr) { return assert(tr), tabs_pivot; }
+static void put_there(void *tr, const struct vec3 *at) { assert(tr), put_at = *at; }
 static int selected_tab;
 static int get_selected(void *self) { (void)self; return selected_tab; }
 static void play(const char *id) {
@@ -44,6 +48,7 @@ static const char *list(void *lists, int category) {
 int main(void) {
     orb = &game_api, game_menus();
     DEF(TABS, "Setup", 2, setup), DEF(LISTS, "UpdateSecondChildControllerContent", 1, content), DEF("BeatmapLevelsModel", "GetBeatmapLevel", 1, level_of), DEF("BeatmapLevelPack", ".ctor", 8, new_pack);
+    DEF("UnityEngine.RectTransform", "get_pivot", 0, pivot_now), DEF("UnityEngine.Transform", "set_localPosition_Injected", 1, put_there);
     DEF(LISTS, "ShowPacksInSecondChildController", 1, show_packs), DEF("HMUI.ScrollView", "ScrollTo", 2, scroll), DEF(TABS, "get_selectedLevelCategory", 0, get_selected);
     game_write("recently-played.txt", "song-1\r\nsong-2\n\nsong-3\nthis-name-is-far-too-long-for-a-song-and-was-never-written-by-this-mod-at-all\nsong-1");
     assert(start() && g_count == 4);
@@ -55,7 +60,12 @@ int main(void) {
 #define SETUP(list_) GAME(TABS, "Setup", (void *, int, void *, void *), tabs, OURS, list_, NULL)
 #define TABS_SHOWN() GAME(TABS, "DidActivate", (void *, bool, bool, bool, void *), tabs, true, true, true, NULL)
     SETUP(enabled), assert(shown_tabs == 4), TABS_SHOWN(), assert(MENU(tabs).w == 0);  // Room enough without your own songs.
-    SETUP(game_array(NULL, 4)), assert(shown_tabs == 5), TABS_SHOWN(), assert(MENU(tabs).w == 45);
+    SETUP(game_array(NULL, 4)), assert(shown_tabs == 5), TABS_SHOWN(), assert(MENU(tabs).w == 45 && put_at.x == 45 && put_at.y == -7.5f);
+    tabs_pivot = (struct vec2){ 0.5f, 0.5f };  // Opened with four tabs before, as in a room: the game has moved its middle.
+    void *second = game_new(TABS);
+    AT(second, TABS, "_allLevelCategoryInfos", void *) = all, AT(second, TABS, "_levelFilterCategoryIconSegmentedControl", void *) = game_new("icons");
+    GAME(TABS, "Setup", (void *, int, void *, void *), second, OURS, game_array(NULL, 4), NULL), GAME(TABS, "DidActivate", (void *, bool, bool, bool, void *), second, true, true, true, NULL);
+    assert(MENU(second).w == 45 && put_at.x == 22.5f && put_at.y == 0);
     void *more = AT(tabs, TABS, "_allLevelCategoryInfos", void *);
     assert(count_of(more) == 5 && ITEM(more, 0, void *) == ITEM(all, 0, void *) && AT(ITEM(more, 4, void *), TAB, "levelCategory", int) == OURS && AT(ITEM(more, 4, void *), TAB, "categoryIcon", void *));
 

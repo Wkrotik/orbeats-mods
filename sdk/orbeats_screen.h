@@ -58,6 +58,10 @@ static struct screen new_screen(const char *name, struct vec3 at, struct vec3 tu
 // A copy of a text of the game, on one line, with a size of its own.
 static void *new_text(void *from, void *parent, const char *text, float x, float y, float size, void **go) {
     void *made, *tr = copy_of(from, parent, go ? go : &made), *tmp = within(tr, k_tmp);
+    static BsClass *k_score;
+    if (!k_score) k_score = bs_class("ScoreUIController");
+    void *counts = k_score ? within(tr, k_score) : NULL;
+    if (counts) CALL(remove, void, (void *), counts);  // On the text of the score. It would write "0" a moment later, and mods would take the copy for the game's display.
     put(tr, x, y, 100, size * 1.5f);
     CALL(tr_scale, void, (void *, const struct vec3 *), tr, &(struct vec3){ 1, 1, 1 });
     CALL(text_rich, void, (void *, bool), tmp, true), CALL(text_wrap, void, (void *, bool), tmp, false), CALL(text_cut, void, (void *, int), tmp, 0), CALL(text_fit, void, (void *, bool), tmp, false);

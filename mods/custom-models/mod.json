@@ -1,7 +1,7 @@
 {
   "name": "Custom Models",
   "author": "HyperNfs / OrBeats",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Shows your own sabers, notes, bombs, stages and characters. Get them under Models, then choose them on the Mods page in Beat Saber. Sabers, notes and trails can have another size there.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/legoandmars/BeatSaberCustomNotes",

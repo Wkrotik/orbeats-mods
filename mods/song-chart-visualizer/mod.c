@@ -128,11 +128,10 @@ static void build(void *clock) {
     void *chart = new_image(g_screen.tr, material, "Chart", &go);
     CALL(sprite, void, (void *, void *), chart, g_picture.sprite), CALL(tint, void, (void *, struct rgba), chart, (struct rgba){ orb_part(&ink_color, 0), orb_part(&ink_color, 1), orb_part(&ink_color, 2), orb_number(&solid) / 100 });
     put(CALL(go_tr, void *, (void *), go), 0, 0, WIDE * UNIT, HIGH * UNIT);
-    // On a canvas of its own: moving it would otherwise make the game lay out everything again.
+    // Not on a canvas of its own as on PC: without the settings of the game's canvas, its pictures become long lines.
     void *dot = new_image(g_screen.tr, material, "You", &go);
-    CALL(go_add, void *, (void *, void *), go, type_object(k_canvas));
     CALL(sprite, void, (void *, void *), dot, white_picture()), CALL(tint, void, (void *, struct rgba), dot, (struct rgba){ orb_part(&dot_color, 0), orb_part(&dot_color, 1), orb_part(&dot_color, 2), 1 });
-    g_cursor = CALL(go_tr, void *, (void *), go), put(g_cursor, 0, 0, 2, 2), CALL(tr_turn, void, (void *, struct vec3), g_cursor, (struct vec3){ 0, 0, 45 });
+    g_cursor = CALL(go_tr, void *, (void *), go), put(g_cursor, 0, 0, 3, 3), CALL(tr_turn, void, (void *, struct vec3), g_cursor, (struct vec3){ 0, 0, 45 });
     BS_KEEP(g_screen), BS_KEEP(g_cursor);
     put_cursor(dot_of(0));
     if (!bs_alive(g_text)) return;  // Without a display there is no text to copy.

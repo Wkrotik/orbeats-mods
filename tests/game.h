@@ -135,8 +135,13 @@ static void *menu_parts(void *o, void *type, bool all) {
         void *two = game_array(NULL, 2), *inner = game_new("inner room");
         return MENU(inner).parent = o, ITEM(two, 0, void *) = o, ITEM(two, 1, void *) = inner, two;
     }
+    if (!strcmp(type, "ScoreUIController")) {  // What writes the score, on a copy of its text.
+        void *one = game_array(NULL, 1);
+        return ITEM(one, 0, void *) = game_new("score writer"), one;
+    }
     void *a = game_array(NULL, 1); (void)all; ITEM(a, 0, void *) = strstr(type, "Localized") ? NULL : o; return a; }
-static void menu_remove(void *o) { if (!strcmp(((struct object *)o)->klass, "inner room")) MENU(MENU(o).parent).loose = true; else assert(strcmp(((struct object *)o)->klass, "menu")); }
+static int menu_writers;  // How many of those were removed.
+static void menu_remove(void *o) { if (!strcmp(((struct object *)o)->klass, "score writer")) { menu_writers++; return; } if (!strcmp(((struct object *)o)->klass, "inner room")) MENU(MENU(o).parent).loose = true; else assert(strcmp(((struct object *)o)->klass, "menu")); }
 static void menu_use(void *o, bool on) { MENU(o).usable = on; }
 static void *menu_materials(void *type) { void *a = game_array(type, 1); ITEM(a, 0, void *) = game_new(!strcmp(type, "UnityEngine.Sprite") ? type : "UnityEngine.Material"); return a; }
 static void *menu_name(void *o) { return game_string(strcmp(((struct object *)o)->klass, "UnityEngine.Sprite") ? "UINoGlow" : "RoundRect10"); }

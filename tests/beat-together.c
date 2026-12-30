@@ -173,7 +173,18 @@ static void notify(void *self) { assert(self), notified++; }
 static void connect_now(void *self) { connected_ssl = AT(self, "IgnoranceCore.IgnoranceClient", "UseSsl", bool) + 2 * AT(self, "IgnoranceCore.IgnoranceClient", "ValidateCertificate", bool); }
 static struct mask list_mask;
 static bool list_tab;
-static void lists(void *self, struct mask m, void *pack, int category, bool hide, bool tab) { assert(self && !pack && category == 3 && hide), list_mask = m, list_tab = tab; }
+static bool lists_forget;  // The game leaves out the tab all the same.
+static int tabs_shown[8], tabs_count;
+static void lists(void *self, struct mask m, void *pack, int category, bool hide, bool tab) {
+    assert(self && !pack && category == 3 && hide), list_mask = m, list_tab = tab;
+    const bool own = tab && !lists_forget;
+    void *all = AT(self, LISTS, "_enabledLevelCategories", void *) = game_array(NULL, own ? 4 : 3);
+    for (int i = 0; i < (own ? 4 : 3); i++) ORB_FIELD(int, all, 0x20 + 4 * i) = own ? i + 1 : i ? i + 2 : 1;
+}
+static void show_tabs(void *view, int category, void *all) {
+    assert(view && category == 3), tabs_count = ORB_FIELD(int, all, 0x18);
+    for (int i = 0; i < tabs_count; i++) tabs_shown[i] = ORB_FIELD(int, all, 0x20 + 4 * i);
+}
 static void *pack_of(void *model, void *id) { assert(model && !strncmp(game_text(id), LOCAL, 36)); void *p = game_new("BeatmapLevelPack"); AT(p, "BeatmapLevelPack", "packID", void *) = game_string("orbeats"); return p; }
 static struct mask game_mask(void *id) { const bool own = SAME(id, "orbeats"); assert(own || SAME(id, "custom_levelpack_CustomLevels")); return own ? (struct mask){ { 0, 8, 0, 1 } } : (struct mask){ { 1, 0, 0, 0 } }; }
 static void *found_objects[20];
@@ -298,7 +309,7 @@ int main(void) {
     DEF("MenuRpcManager", "SetIsEntitledToLevel", 2, cross_2), DEF("MenuRpcManager", "LevelLoadError", 1, cross_1), DEF("MenuRpcManager", "LevelLoadSuccess", 1, cross_1);
     DEF(REQUEST, ".ctor", 13, ask), DEF("MultiplayerStatusModel", "IsAvailabilityTaskValid", 0, stock_valid), DEF("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid", 0, stock_valid);
     DEF("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", 1, kind), DEF("ClientCertificateValidator", "ValidateCertificateChainInternal", 3, trust), DEF("MultiplayerPsPlusFeatureNotifier", "OnEnable", 0, notify);
-    DEF("IgnoranceCore.IgnoranceClient", "Start", 0, connect_now), DEF(LISTS, "Setup", 5, lists), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_of), DEF("SongPackMask", "op_Implicit", 1, game_mask);
+    DEF("IgnoranceCore.IgnoranceClient", "Start", 0, connect_now), DEF(LISTS, "Setup", 5, lists), DEF("SelectLevelCategoryViewController", "Setup", 2, show_tabs), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_of), DEF("SongPackMask", "op_Implicit", 1, game_mask);
     DEF("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, objects), DEF("StaticPreviewMediaData", ".ctor", 2, media), DEF("UserInfo", ".ctor", 3, info_new);
     DEF("UnityEngine.Application", "get_version", 0, own_version), DEF("System.Net.Http.StringContent", ".ctor", 3, content), DEF(SESSIONS, "GetGameLiftPlayerSessionInfo", 7, session_info);
     DEF("GameLiftConnectionManager", "HandleConnectToServerSuccess", 8, found), DEF("ConnectionFailedException", ".ctor", 1, failed_1), DEF("ConnectionFailedException", ".ctor", 2, failed_2), DEF(MODE, "PresentConnectionErrorDialog", 2, dialog);
@@ -390,7 +401,11 @@ int main(void) {
     GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 2, 0, 0, 0 } }, NULL, 3, true, false, NULL);
     assert(list_mask.part[0] == 2 && !list_mask.part[1] && !list_tab);  // A room for the game's own songs.
     LEAVE(true), LIST(false), assert(list_mask.part[1] == 0 && !list_tab), OPEN(), LIST(false), assert(list_mask.part[1] == 8 && !list_tab);  // The tab only where it is outside of multiplayer, too.
-    LEAVE(true), LIST(true), OPEN(), LIST(false), assert(list_tab);
+    LEAVE(true), LIST(true), OPEN(), LIST(false), assert(list_tab && !tabs_count);
+    AT(list, LISTS, "_selectLevelCategoryViewController", void *) = game_new("tabs"), lists_forget = true, LIST(false);
+    assert(tabs_count == 4 && tabs_shown[0] == 1 && tabs_shown[1] == 2 && tabs_shown[2] == 3 && tabs_shown[3] == 4 && has_own_tab(AT(list, LISTS, "_enabledLevelCategories", void *)));
+    tabs_count = 0, GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 2, 0, 0, 0 } }, NULL, 3, true, false, NULL), assert(!tabs_count);  // A room for the game's own songs stays one.
+    lists_forget = false;
     assert(g_songs == 2);  // Not the damaged one.
 
     // IDs: here, on the way, and back. The game's own ones stay.

@@ -610,10 +610,30 @@ static bool custom_in(struct mask packs) {  // A room can be for the game's song
     for (int i = 0; i < 4; i++) if ((packs.part[i] & it.part[i]) != it.part[i]) return false;
     return true;
 }
+enum { OWN_SONGS = 2 };  // SelectLevelCategoryViewController.LevelCategory.CustomSongs
+static bool has_own_tab(void *tabs) { for (int i = 0; tabs && i < BS_FIELD(int, tabs, 0x18); i++) if (BS_FIELD(int, tabs, 0x20 + 4 * i) == OWN_SONGS) return true; return false; }
+static void add_own_tab(void *self, int category) {  // Seen on a PS4: the room allows them, but the game shows no tab.
+    static bool looked;
+    static int f_enabled = -1, f_view = -1;
+    static BsMethod *m_setup;
+    if (!looked) looked = true, f_enabled = bs_field(LISTS, "_enabledLevelCategories"), f_view = bs_field(LISTS, "_selectLevelCategoryViewController"), m_setup = bs_method("SelectLevelCategoryViewController", "Setup", 2);
+    void *tabs = f_enabled >= 0 ? BS_FIELD(void *, self, f_enabled) : NULL, *view = f_view >= 0 ? BS_FIELD(void *, self, f_view) : NULL;
+    const int n = tabs ? BS_FIELD(int, tabs, 0x18) : 0;
+    if (has_own_tab(tabs)) { bs_log("the tab for your songs is there"); return; }
+    BsClass *k = bs_class("SelectLevelCategoryViewController/LevelCategory");
+    if (n < 1 || n > 16 || !view || !m_setup || !k) { bs_log("NOT FOUND what the tab for your songs needs"); return; }
+    void *more = il2cpp_array_new(k, (uintptr_t)n + 1);
+    for (int i = 0; i <= n; i++) BS_FIELD(int, more, 0x20 + 4 * i) = i == 1 ? OWN_SONGS : BS_FIELD(int, tabs, 0x20 + 4 * (i > 1 ? i - 1 : i));  // The second one, as in Solo.
+    BS_SET(self, f_enabled, more);
+    BS_CODE(m_setup, void, void *, int, void *)(view, category, more, m_setup);
+    bs_log("the game left out the tab for your songs: added");
+}
 static void (*o_lists)(void *, struct mask, void *, int, bool, bool, BsMethod *);
 static void hk_lists(void *self, struct mask packs, void *pack, int category, bool hide, bool tab, BsMethod *method) {
+    const bool room = g_inside && ours(), own_songs = room && songs_on() && g_songs > 0, allowed = room && custom_in(packs);
+    if (room) bs_log("songs to choose from: %d of your own, this room %s them, tab outside of rooms: %s", own_songs ? g_songs : 0, allowed ? "allows" : "does not allow", g_tab ? "yes" : "no");
     if (!g_inside) g_tab = tab;
-    else if (songs_on() && g_songs > 0 && custom_in(packs)) {
+    else if (own_songs && allowed) {
         void *model = BS_FIELD(void *, self, f_list_model), *own = model ? BS_CODE(m_pack_of, void *, void *, void *)(model, text(g_song[0].level), m_pack_of) : NULL;
         if (own && BS_FIELD(void *, own, f_pack_id)) {
             const struct mask more = mask_of(BS_FIELD(void *, own, f_pack_id));
@@ -622,6 +642,7 @@ static void hk_lists(void *self, struct mask packs, void *pack, int category, bo
         tab = tab || g_tab;
     }
     o_lists(self, packs, pack, category, hide, tab, method);
+    if (own_songs && allowed && tab) add_own_tab(self, category);
 }
 
 #include "play.h"

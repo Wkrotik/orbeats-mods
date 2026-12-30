@@ -1,7 +1,7 @@
 {
   "name": "Steady Frame Rate",
   "author": "OrBeats, after FrozenAlex",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "Draws songs in a lower resolution for as long as frames come late, and in the full one again afterwards. The full one is what you chose in Performance. Can show the frame rate while you play.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/FrozenAlex/GraphicsTweaks",
