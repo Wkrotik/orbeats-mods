@@ -46,7 +46,7 @@ def build_downloader(folder, work):
         "-march=btver2", "-ffp-contract=off", "-fvisibility=hidden", "-isysroot", SDK, "-D__PS4__", "-D_BSD_SOURCE", "-DORBEATS_PS4", "-I", folder, "-I", ORBEATS / "app/core", "-isystem", ORBEATS / "app/third_party",
         "-isystem", ORBEATS / "plugin", "-isystem", mbed / "include", '-DMBEDTLS_CONFIG_FILE="tls_config.h"', "-DMBEDTLS_TEST_SW_INET_PTON", '-DAPP_VERSION="game"', "-DMINIZ_NO_STDIO", "-DMINIZ_NO_TIME",
         "-DMINIZ_NO_ZLIB_COMPATIBLE_NAMES", f"-ffile-prefix-map={ROOT}=.", f"-ffile-prefix-map={ORBEATS}=OrBeats"]
-    own = [folder / "engine.cpp", folder / "platform.cpp", folder / "runtime.c"]
+    own = [folder / "engine.cpp", folder / "find.cpp", folder / "platform.cpp", folder / "runtime.c"]
     theirs = [ORBEATS / f"app/core/{name}.cpp" for name in CONVERTER] + [ORBEATS / "app/third_party" / name for name in ("build.c", "miniz.c")] + sorted((mbed / "library").glob("*.c"))
 
     def compile(source):

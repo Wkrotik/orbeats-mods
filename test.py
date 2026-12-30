@@ -74,6 +74,7 @@ UNKEPT = {
     "songcore": {"g_entry": "pictures that stay", "spare": "pictures that stay", "g_extra_mode": "hold()"},
     "unicode": {"g_font": "kept as g_asset"},
     "tv-camera": {"g_self": "only compared", "g_root": "only compared", "g_song": "a handle of its own", "g_menu": "a handle of its own"},
+    "song-downloader": {"g_shown": "only compared"},
 }
 
 
@@ -145,6 +146,8 @@ def main():
                 code += header.read_text()
             if "orbeats_screen.h" in code:
                 code += (ROOT / "sdk/orbeats_screen.h").read_text()  # It includes the next one.
+            if "orbeats_field.h" in code:
+                code += (ROOT / "sdk/orbeats_field.h").read_text()
             if "orbeats_ui.h" in code:
                 code += (ROOT / "sdk/orbeats_ui.h").read_text()
             if "orbeats_player.h" in code:

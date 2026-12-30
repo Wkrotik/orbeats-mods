@@ -560,20 +560,20 @@
     {
       "id": "song-downloader",
       "name": "Song Downloader",
-      "author": "OrBeats, after Goobwabber, EnderdracheLP and RedBrumbler",
-      "version": "1.0.0",
-      "description": "Gets songs from BeatSaver while the game runs, without a restart. With BeatTogether, a song that a room picks and that you don't have is downloaded, so you play it instead of watching. Songs stay on your PS4. Asks beatsaver.com for each of them.",
+      "author": "OrBeats, after darknight1050, Goobwabber, EnderdracheLP and RedBrumbler",
+      "version": "1.1.0",
+      "description": "Find songs on BeatSaver right of the main menu, download them and play them without a restart. With BeatTogether, a song that a room picks and that you don't have is downloaded, too. Songs stay on your PS4. It only talks to beatsaver.com, when you search or a song is missing.",
       "license": "GPL-3.0-only",
-      "origin": "https://github.com/Goobwabber/MultiplayerCore",
+      "origin": "https://github.com/darknight1050/SongDownloader",
       "orbeats": "0.23.0",
       "dependencies": {
         "songcore": "2.1.0"
       },
       "game": "CUSA12878 2.04",
       "options": true,
-      "file": "dist/song-downloader-1.0.0.prx",
-      "bytes": 1890784,
-      "sha256": "cc40a31764acefdccff92170b46c27b271ebed728c0c16cb327662464617ecb1",
+      "file": "dist/song-downloader-1.1.0.prx",
+      "bytes": 1941904,
+      "sha256": "c7aef17af3deb24ecb61a5513d276ea4ba9c381f9c18162eff9ce0926e49c37b",
       "picture": "pictures/song-downloader.png"
     },
     {

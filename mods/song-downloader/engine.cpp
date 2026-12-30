@@ -9,12 +9,14 @@
 #include <cstring>
 
 #include "beatsaver.h"
+#include "inside.h"
 #include "library.h"
 #include "platform.h"
 #include "util.h"
 
 extern "C" bool runtime_ready(void);
 extern "C" size_t runtime_trim(size_t* most);
+extern "C" int pthread_once(int* once, void (*run)());  // In runtime.c, as for the C++ library.
 using Initializer = void (*)();
 extern "C" __attribute__((visibility("hidden"))) Initializer __orbeats_initializers_start[], __orbeats_initializers_end[];
 
@@ -30,7 +32,7 @@ struct Map {
 };
 Map maps[MOST_MAPS];
 unsigned asked;
-bool running, begun, saved;
+bool running, saved;
 OrbisPthreadMutex guard;
 bool guarded;
 
@@ -53,10 +55,6 @@ Map* mapOf(const char* hash) {
     return nullptr;
 }
 bool busy(const Map& map) { return map.state.step > STEP_NONE && map.state.step < STEP_SAVED; }
-void put(char* to, size_t room, const std::string& text) {
-    const std::string fits = text.size() < room ? text : clip(text, (room - 1) / 4);
-    memcpy(to, fits.c_str(), fits.size() + 1);
-}
 void reach(Map& map, step now) {
     Guard lock;
     map.state.step = now;
@@ -71,11 +69,7 @@ MapCard cardOf(Value reply, const std::string& hash) {
     if (card.hash != hash) card.hash = hash, card.downloadUrl = "https://r2cdn.beatsaver.com/" + hash + ".zip";
     return card;
 }
-void get(Map& map) {
-    const std::string hash = map.hash;
-    const int64_t start = platform::milliseconds();
-    Http http;
-    reach(map, STEP_LOOKING);
+MapCard askFor(Http& http, const std::string& hash) {
     const Bytes reply = http.get("https://api.beatsaver.com/maps/hash/" + hash, 4 << 20);
     Value answer;
     try {
@@ -83,10 +77,18 @@ void get(Map& map) {
     } catch (const Refuse&) {
         throw NoConnection("BeatSaver sent an unreadable answer.");
     }
-    const MapCard card = cardOf(std::move(answer), hash);
+    return cardOf(std::move(answer), hash);
+}
+void get(Map& map) {
+    const std::string hash = map.hash;
+    const int64_t start = platform::milliseconds();
+    Http http;
+    reach(map, STEP_LOOKING);
+    const std::shared_ptr<const MapCard> known = knownCard(hash);
+    const MapCard card = known ? *known : askFor(http, hash);
     {
         Guard lock;
-        put(map.state.title, sizeof map.state.title, card.title), map.state.percent = -1, map.state.step = STEP_LOADING;
+        fill(map.state.title, card.title), map.state.percent = -1, map.state.step = STEP_LOADING;
     }
     const Files files = download(http, card, [&](size_t done, size_t total) {
         const int percent = total ? int(done * 100 / total) : -1;
@@ -99,8 +101,9 @@ void get(Map& map) {
     installSong(song, "");  // An older version of the map stays: the game may have its files open.
     platform::log(format("%s \"%s\" is on this PS4: %d ms to load, %d ms to convert%s%s", card.id.c_str(), card.title.c_str(), int(loaded - start), int(platform::milliseconds() - loaded),
                          made.changes.empty() ? "" : ". It plays with changes: ", join(made.changes, "; ").c_str()));
+    nowInstalled(hash, song.entry.id);
     Guard lock;
-    put(map.state.level, sizeof map.state.level, song.entry.id);
+    fill(map.state.level, song.entry.id);
     map.state.step = STEP_SAVED, saved = true;
 }
 void fail(Map& map, std::string why, bool again) {
@@ -110,7 +113,7 @@ void fail(Map& map, std::string why, bool again) {
     if (!why.empty() && why.back() != '.') why += '.';
     platform::log(std::string(map.hash) + " can't be installed: " + why);
     Guard lock;
-    put(map.state.why, sizeof map.state.why, why);
+    fill(map.state.why, why);
     map.state.again = again, map.state.step = STEP_FAILED;
 }
 void work() {
@@ -136,38 +139,45 @@ void work() {
         } catch (...) {
             fail(*next, "Something unexpected happened.", false);
         }
-        size_t most = 0;
-        const size_t left = runtime_trim(&most);
-        platform::log(format("memory: up to %d MB, %d MB kept", int(most >> 20), int(left >> 20)));
+        trim();
     }
 }
 void* begin(void*) {
-    scePthreadSetprio(scePthreadSelf(), 760);
-    if (!begun) {
-        begun = true;
-        for (Initializer* p = __orbeats_initializers_start; p != __orbeats_initializers_end; ++p) (*p)();
-    }
+    beginThread();
     work();
     return nullptr;
 }
-bool startWork() {  // With the lock held.
+}  // namespace
+
+void beginThread() {
+    static int once;
+    scePthreadSetprio(scePthreadSelf(), 760);
+    pthread_once(&once, [] {
+        for (Initializer* p = __orbeats_initializers_start; p != __orbeats_initializers_end; ++p) (*p)();
+    });
+}
+void trim() {
+    size_t most = 0;
+    const size_t left = runtime_trim(&most);
+    platform::log(format("memory: up to %d MB, %d MB kept", int(most >> 20), int(left >> 20)));
+}
+bool startThread(void* (*run)(void*)) {
     OrbisPthreadAttr attributes;
     OrbisPthread thread;
     if (scePthreadAttrInit(&attributes) < 0) return false;
     scePthreadAttrSetstacksize(&attributes, 2 << 20);
-    const bool started = scePthreadCreate(&thread, &attributes, begin, nullptr, "OrBeatsMaps") == 0;
+    const bool started = scePthreadCreate(&thread, &attributes, run, nullptr, "OrBeatsMaps") == 0;
     scePthreadAttrDestroy(&attributes);
     if (started) scePthreadDetach(thread);
     return started;
 }
-}  // namespace
 }  // namespace orb
 
 using namespace orb;
 
 extern "C" bool engine_start(void (*log)(const char*)) {
     gameLog = log;
-    return guarded = scePthreadMutexInit(&guard, nullptr, "OrBeatsMaps") >= 0 && runtime_ready();
+    return guarded = scePthreadMutexInit(&guard, nullptr, "OrBeatsMaps") >= 0 && runtime_ready() && finderReady();
 }
 extern "C" bool engine_want(const char* text, unsigned mods) {
     char hash[MAP_HASH + 1];
@@ -183,7 +193,7 @@ extern "C" bool engine_want(const char* text, unsigned mods) {
     }
     memset(static_cast<void*>(map), 0, sizeof *map);
     memcpy(map->hash, hash, sizeof hash), map->mods = mods, map->asked = ++asked, map->state.step = STEP_WAITING;
-    if (!running && !(running = startWork())) return map->state.step = STEP_NONE, false;
+    if (!running && !(running = startThread(begin))) return map->state.step = STEP_NONE, false;
     return true;
 }
 extern "C" bool engine_state(const char* text, map_state* out) {

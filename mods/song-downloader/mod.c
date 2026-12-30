@@ -1,12 +1,14 @@
 // Song Downloader: gets maps from BeatSaver while the game runs, and shows them without a restart. engine.h does the work on a thread of its own; SongCore
-// puts the songs into the game's list. Other mods ask for a map through sdk/orbeats_live.h.
+// puts the songs into the game's list. page.h is the page where they are found. Other mods ask for a map through sdk/orbeats_live.h.
 // SPDX-License-Identifier: GPL-3.0-only
+#include <stdlib.h>
 #include "orbeats_helpers.h"
 #include "orbeats_live.h"
 #include "orbeats_screen.h"
 #include "engine.h"
 
-ORB_SWITCH(shows, "Show downloads in the menu", true)
+ORB_SWITCH(page, "Browse BeatSaver beside the menu", true)
+ORB_SWITCH(shows, "Show downloads above the menu", true)
 
 static const struct orb_live *g_live;
 static bool g_ready, g_playing, g_waiting;  // Maps can be asked for. | A song is being played. | Songs were saved that the game doesn't show yet.
@@ -92,6 +94,8 @@ static void show_progress(void) {  // Ten times a second.
     write_line(line);
 }
 
+#include "page.h"
+
 // ---------------------------------------------------------------- the game's thread
 
 static void show_saved(void) {
@@ -111,6 +115,7 @@ static void hk_input(void *self, BsMethod *method) {
     if (g_playing) return;
     if (g_waiting) show_saved();  // Not in the middle of a song: the game's list is loaded again.
     show_progress();
+    page_frame(orb_on(&page));
 }
 static void (*o_menu)(void *, bool, bool, bool, BsMethod *);
 static void hk_menu(void *self, bool first, bool added, bool enabling, BsMethod *method) {
@@ -124,12 +129,14 @@ static void hk_end(void *self, BsMethod *method) { o_end(self, method), g_playin
 
 static bool start(void) {
     if (!bs_runtime_ready()) return false;
-    if (!ui_ready() || !screen_ready() || (f_solo = bs_field("MainMenuViewController", "_soloButton")) < 0 || !bs_hook("MainMenuViewController", "DidActivate", 3, (void *)hk_menu, (void **)&o_menu)) bs_log("downloads are not shown in the menu");
+    const bool menus = ui_ready() && screen_ready();
+    if (!menus || (f_solo = bs_field("MainMenuViewController", "_soloButton")) < 0 || !bs_hook("MainMenuViewController", "DidActivate", 3, (void *)hk_menu, (void **)&o_menu)) bs_log("downloads are not shown in the menu");
     g_live = orb_from_other(ORB_LIVE_SYMBOL, ORB_LIVE_MARK);
     if (!g_live) { bs_log("needs SongCore 2.1.0 or newer"); return false; }
     if (!bs_hook("AudioTimeSyncController", "Start", 0, (void *)hk_begin, (void **)&o_begin) || !bs_hook("AudioTimeSyncController", "OnDestroy", 0, (void *)hk_end, (void **)&o_end)
         || !bs_hook("VRUIControls.VRInputModule", "Process", 0, (void *)hk_input, (void **)&o_input)) return false;
     if (!(g_ready = engine_start(say))) bs_log("no memory for downloads");
+    else if (!menus || !page_start()) bs_log("no page beside the menu");
     return true;
 }
-ORB_MOD("Song Downloader", start, &shows)
+ORB_MOD("Song Downloader", start, &page, &shows)

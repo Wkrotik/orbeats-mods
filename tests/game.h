@@ -118,11 +118,11 @@ static const struct orb_api game_api = { .size = sizeof(game_api), .log = game_l
 // Menus: a component, its GameObject and its Transform are one object here, and a copy knows what it was copied from.
 struct menu { void *parent, *from, *sprite; bool on, usable, loose; float x, y, w, h; const char *name; };  // loose: nothing in it keeps more room than it needs.
 #define MENU(o) ORB_FIELD(struct menu, o, 0x20 + 0x20 * 260)
-static void *menu_made[160];
+static void *menu_made[400];
 static int menu_count;
-static void *menu_new(void *parent, void *from) { void *o = game_new("menu"); assert(menu_count < 160); MENU(o) = (struct menu){ .parent = parent, .from = from, .on = true }; return menu_made[menu_count++] = o; }
+static void *menu_new(void *parent, void *from) { void *o = game_new("menu"); assert(menu_count < 400); MENU(o) = (struct menu){ .parent = parent, .from = from, .on = true }; return menu_made[menu_count++] = o; }
 static void *menu_copy(void *from, void *parent, bool stays) { assert(from && parent && !stays); return menu_new(parent, from); }
-static void menu_go(void *o, void *name) { ((struct object *)o)->alive = o; assert(menu_count < 160), menu_made[menu_count++] = o, MENU(o).name = strdup(game_text(name)), MENU(o).on = true; }
+static void menu_go(void *o, void *name) { ((struct object *)o)->alive = o; assert(menu_count < 400), menu_made[menu_count++] = o, MENU(o).name = strdup(game_text(name)), MENU(o).on = true; }
 static void menu_on(void *o, bool on) { MENU(o).on = on; }
 static void menu_attach(void *o, void *parent, bool stays) { (void)stays; MENU(o).parent = parent; }
 struct pair { float x, y; };

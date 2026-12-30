@@ -123,20 +123,26 @@ struct Address {  // The system's sockaddr_in.
 static_assert(sizeof(Address) == 16);
 }  // namespace
 
-int platform::connectTo(const std::string& host, int port) {
-    static int pool = -1;  // One thread uses the network.
+static platform::Mutex resolving;  // One thread installs maps, another one searches. They share the pool.
+static bool addressOf(const std::string& host, OrbisNetInAddr& ip) {
+    static int pool = -1;
+    platform::Locked lock(resolving);
     if (pool < 0) {
         const uint32_t NET = 0x8000001c;  // It stays loaded: others use it, too.
         if (sceSysmoduleIsLoadedInternal(NET) != 0) sceSysmoduleLoadModuleInternal(NET);
         sceNetInit();  // An error when the game has done it.
-        if ((pool = sceNetPoolCreate("OrBeatsMaps", 128 * 1024, 0)) < 0) return log(format("network pool: 0x%08x", unsigned(pool))), -1;
+        if ((pool = sceNetPoolCreate("OrBeatsMaps", 128 * 1024, 0)) < 0) return platform::log(format("network pool: 0x%08x", unsigned(pool))), false;
     }
     int resolver = sceNetResolverCreate("OrBeatsMaps", pool, 0);
-    if (resolver < 0) return log(format("resolver: 0x%08x", unsigned(resolver))), -1;
-    OrbisNetInAddr ip{};
+    if (resolver < 0) return platform::log(format("resolver: 0x%08x", unsigned(resolver))), false;
     int code = sceNetResolverStartNtoa(resolver, host.c_str(), &ip, 5'000'000, 3, 0);
     sceNetResolverDestroy(resolver);
-    if (code < 0) return log(format("no address for %s: 0x%08x", host.c_str(), unsigned(code))), -1;
+    if (code < 0) platform::log(format("no address for %s: 0x%08x", host.c_str(), unsigned(code)));
+    return code >= 0;
+}
+int platform::connectTo(const std::string& host, int port) {
+    OrbisNetInAddr ip{};
+    if (!addressOf(host, ip)) return -1;
     int s = sceNetSocket("OrBeatsMaps", 2, 1, 0);
     if (s < 0) return log(format("socket: 0x%08x", unsigned(s))), -1;
     int wait = 15'000'000, on = 1;  // Microseconds.
@@ -145,7 +151,7 @@ int platform::connectTo(const std::string& host, int port) {
     sceNetSetsockopt(s, 0xFFFF, 0x0800, &on, sizeof on);  // A closed connection is an error, not a signal.
     Address to;
     to.port = __builtin_bswap16(uint16_t(port)), to.ip = ip.s_addr;
-    code = sceNetConnect(s, reinterpret_cast<const OrbisNetSockaddr*>(&to), sizeof to);
+    const int code = sceNetConnect(s, reinterpret_cast<const OrbisNetSockaddr*>(&to), sizeof to);
     if (code >= 0) return s;
     log(format("connect %s: 0x%08x", host.c_str(), unsigned(code)));
     sceNetSocketClose(s);
