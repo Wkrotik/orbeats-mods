@@ -3,7 +3,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #include "orbeats_ui.h"
 
-ORB_NUMBER(shade, "Brightness", 50, 10, 100, 5, 0, "%")
+ORB_NUMBER(brightness, "Brightness", 50, 10, 100, 5, 0, "%")
 ORB_NUMBER(solid, "Opacity", 80, 10, 100, 5, 0, "%")
 
 #define FIELDS(X) \
@@ -31,7 +31,7 @@ static void hk_page(void *self, bool first, bool added, bool enabling, BsMethod 
     o_page(self, first, added, enabling, method);
     void *view = BS_FIELD(void *, self, f_view), *bar = bs_alive(view) ? BS_FIELD(void *, view, f_bar) : NULL, *cover = bs_alive(bar) ? BS_FIELD(void *, bar, f_cover) : NULL;
     if (!bs_alive(cover)) return;
-    const float light = orb_number(&shade) / 100;
+    const float light = orb_number(&brightness) / 100;
     CALL(tint, void, (void *, struct rgba), cover, (struct rgba){ light, light, light, orb_number(&solid) / 100 });
     if (g_done == cover) return;
     void *tr = CALL(comp_tr, void *, (void *), cover);
@@ -53,4 +53,4 @@ static bool start(void) {
 #undef X
     return ok && bs_hook("StandardLevelDetailViewController", "DidActivate", 3, (void *)hk_page, (void **)&o_page);
 }
-ORB_MOD("Cover Expander", start, &shade.option, &solid.option)
+ORB_MOD("Cover Expander", start, &brightness.option, &solid.option)

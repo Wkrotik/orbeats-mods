@@ -1,7 +1,7 @@
 {
   "name": "Cover Expander",
   "author": "OrBeats, after vcmikuu",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "The cover of a song fills the background of its page. Three levels of brightness.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/vcmikuu/ImageCoverExpander",

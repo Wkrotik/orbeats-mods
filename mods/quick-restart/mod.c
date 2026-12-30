@@ -4,7 +4,7 @@
 #include <orbis/libkernel.h>
 #include "orbeats_helpers.h"
 
-ORB_NUMBER(hold, "Hold the pause button for", 25, 10, 300, 5, 2, " s")
+ORB_NUMBER(hold_time, "Hold the pause button for", 25, 10, 300, 5, 2, " s")
 ORB_SWITCH(failed, "Also when you fail", true)
 
 #define PAUSED "PauseMenuManager"
@@ -33,7 +33,7 @@ static bool held(void *helper) {
     if (!helper || ORB_FIELD(void *, helper, 0) != k_helper || !ORB_CODE(m_button, bool, void *)(helper, m_button)) return g_since = 0, false;
     const uint64_t now = sceKernelGetProcessTime();  // The game's own clock stands still while it is paused.
     if (!g_since) g_since = now;
-    return now - g_since >= (uint64_t)(orb_number(&hold) * 1e6f);
+    return now - g_since >= (uint64_t)(orb_number(&hold_time) * 1e6f);
 }
 
 static void (*o_show)(void *, const void *), (*o_resume)(void *, const void *), (*o_resumed)(void *, const void *), (*o_menu)(void *, const void *), (*o_play)(void *, const void *), (*o_fail)(void *, const void *);
@@ -81,4 +81,4 @@ static bool start(void) {
         && orb->hook(PAUSED, "HandleResumeFromPauseAnimationDidFinish", 0, (void *)hk_resumed, (void **)&o_resumed) && orb->hook(PAUSED, "Update", 0, (void *)hk_menu, (void **)&o_menu)
         && orb->hook(FAIL, "HandleLevelFailed", 0, (void *)hk_fail, (void **)&o_fail) && orb->hook(PLAY, "Update", 0, (void *)hk_play, (void **)&o_play);
 }
-ORB_MOD("Quick Restart", start, &hold.option, &failed)
+ORB_MOD("Quick Restart", start, &hold_time.option, &failed)

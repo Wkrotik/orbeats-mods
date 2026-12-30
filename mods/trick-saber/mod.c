@@ -10,17 +10,17 @@ ORB_CHOICE(trick, "PS Move trigger (experimental)", OFF, "Off", "Spin", "Throw a
 
 // PC TrickSaber SpinTrick (Toni Macaroni, MIT): signed rate and cubic input.
 // Independent hand rates like Quest Lite, expressed in turns per second on PS4.
-ORB_NUMBER(left_spin, "Left: turns a second", 20, -60, 60, 5, 1, "")
-ORB_NUMBER(right_spin, "Right: turns a second", 20, -60, 60, 5, 1, "")
+ORB_NUMBER(left_turns, "Left: turns a second", 20, -60, 60, 5, 1, "")
+ORB_NUMBER(right_turns, "Right: turns a second", 20, -60, 60, 5, 1, "")
 ORB_SWITCH(analog, "Spin speed follows pressure", false)
-ORB_NUMBER(pull, "Trigger counts from", 50, 10, 90, 5, 0, "%")
+ORB_NUMBER(trigger_from, "Trigger counts from", 50, 10, 90, 5, 0, "%")
 ORB_NUMBER(out_speed, "Throw: speed", 100, 20, 400, 10, 0, "%")
 ORB_NUMBER(back_speed, "Throw: speed of the way back", 100, 20, 400, 10, 0, "%")
 ORB_NUMBER(out_turn, "Throw: spinning", 100, 0, 400, 10, 0, "%")
 ORB_MORE(&out_speed.option, &back_speed.option, &out_turn.option)
-static float threshold(void) { return orb_number(&pull) / 100; }
+static float threshold(void) { return orb_number(&trigger_from) / 100; }
 static float rate(int side, float value) {
-    const float speed = orb_number(side ? &right_spin : &left_spin);
+    const float speed = orb_number(side ? &right_turns : &left_turns);
     return analog.now ? speed * value * value * value : speed;
 }
 #define METHODS(X) \
@@ -391,4 +391,4 @@ static bool start(void) {
     if (!player_ready()) bs_log("a thrown saber stays behind when a map moves the player");
     return install_hooks();
 }
-ORB_MOD("TrickSaber", start, &trick, &left_spin.option, &right_spin.option, &analog, &pull.option)
+ORB_MOD("TrickSaber", start, &trick, &left_turns.option, &right_turns.option, &analog, &trigger_from.option)

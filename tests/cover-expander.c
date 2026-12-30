@@ -23,6 +23,6 @@ int main(void) {
     OPEN(), assert(!first);
     ORB_FIELD(void *, page, f_view) = view, ORB_FIELD(void *, view, f_bar) = bar, ORB_FIELD(void *, bar, f_cover) = cover, ORB_FIELD(void *, bar, f_one_line) = text, ORB_FIELD(float, cover, f_skew) = 0.18f, place(text)->x = 3;
     OPEN(), assert(first == 1 && refreshed == 1 && MENU(cover).w == 70.5f && MENU(cover).h == 58 && place(cover)->y == -56 && place(text)->x == -11 && color.r == 0.5f && fabsf(color.a - 0.8f) < 0.001f);
-    shade.option.now = 4, OPEN(), assert(first == 1 && place(text)->x == -11 && fabsf(color.r - 0.3f) < 0.001f);
+    brightness.option.now = 4, OPEN(), assert(first == 1 && place(text)->x == -11 && fabsf(color.r - 0.3f) < 0.001f);
     puts("cover: all good");
 }

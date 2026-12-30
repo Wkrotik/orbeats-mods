@@ -26,8 +26,8 @@ int main(void) {
     DO(PAUSED, "ShowMenu", menu), MENU_AT(1000), MENU_AT(1200), assert(!pressed);
     button = false, MENU_AT(1240), button = true, MENU_AT(1260), MENU_AT(1500), assert(!pressed);  // Let go in between.
     MENU_AT(1511), MENU_AT(3000), assert(pressed == 1);
-    hold.option.now = 18, DO(PAUSED, "ShowMenu", menu), MENU_AT(4000), MENU_AT(4900), assert(pressed == 1), MENU_AT(5000), assert(pressed == 2);
-    hold.option.now = 3, ORB_FIELD(bool, setup, f_allowed) = false, DO(PAUSED, "ShowMenu", menu), MENU_AT(6000), MENU_AT(9000), assert(pressed == 2);  // Campaign.
+    hold_time.option.now = 18, DO(PAUSED, "ShowMenu", menu), MENU_AT(4000), MENU_AT(4900), assert(pressed == 1), MENU_AT(5000), assert(pressed == 2);
+    hold_time.option.now = 3, ORB_FIELD(bool, setup, f_allowed) = false, DO(PAUSED, "ShowMenu", menu), MENU_AT(6000), MENU_AT(9000), assert(pressed == 2);  // Campaign.
     ORB_FIELD(bool, setup, f_allowed) = true;
     DO(PAUSED, "ShowMenu", menu), DO(PAUSED, "StartResumeAnimation", menu), MENU_AT(10000), MENU_AT(11000), assert(pressed == 2);
     PLAY_AT(11000), PLAY_AT(11300), PLAY_AT(12000), assert(restarted == 1);
