@@ -54,7 +54,9 @@ static bool seen(void *o) { while (o && MENU(o).on) if (o == g_page.view) return
 static void click(void *button) { assert(button && seen(button)); GAME("UnityEngine.UI.Button", "OnPointerClick", (void *, void *, void *), button, NULL, NULL); }
 static void *right, *field_words, *solo, *solo_state;
 static int opened, inits;
-static void set_right(void *flow, void *view, int animation) { assert(flow && !animation); if ((right = view)) MENU(view).on = true; }
+static void *right_screen;
+static bool is_on(void *go) { return MENU(go).on; }
+static void set_right(void *flow, void *view, int animation) { assert(flow && !animation), AT(right_screen, "HMUI.Screen", "_rootViewController", void *) = view; if ((right = view)) MENU(view).on = true; }
 static void *right_of(void *flow) { return AT(flow, "HMUI.FlowCoordinator", "_providedRightScreenViewController", void *); }
 static void init(void *view, void *title, void *message, void *a, void *b, void *c, void *done) { assert(view && title && message && !a && !b && !c && !done); inits++; }
 static void *read_words_of(void *field) { assert(field == g_page.field); return field_words; }
@@ -113,6 +115,8 @@ static void check_page(void *menu) {
     AT(flow, FLOW, "_mainMenuViewController", void *) = menu, AT(flow, FLOW, "_simpleDialogPromptViewController", void *) = prompt, AT(flow, FLOW, "_beatmapLevelsModel", void *) = model, AT(flow, FLOW, "_soloFreePlayFlowCoordinator", void *) = solo;
     AT(menu, "HMUI.ViewController", "_isActivated", bool) = true;
     memset(maps, 0, sizeof(maps)), memset(in_game, 0, sizeof(in_game));
+    void *screens = AT(flow, "HMUI.FlowCoordinator", "_screenSystem", void *) = game_new("HMUI.ScreenSystem");
+    right_screen = AT(screens, "HMUI.ScreenSystem", "_rightScreen", void *) = game_new("HMUI.Screen");
 
     // The game shows the copy on the right of its main menu.
     assert(right_of(flow) == NULL);
@@ -122,6 +126,20 @@ static void check_page(void *menu) {
     GAME(FLOW, "TopViewControllerWillChange", (void *, void *, void *, int, void *), flow, menu, prompt, 0, NULL), right = NULL, GAME(FLOW, "TopViewControllerWillChange", (void *, void *, void *, int, void *), flow, prompt, menu, 0, NULL), assert(right == g_page.view);
     AT(g_page.view, "HMUI.ViewController", "_isActivated", bool) = true;
     frame(), assert(!finder.starts);  // Nothing goes online before the button is pressed.
+
+    // Another menu opens. The page fades out by itself, but goes at once when something else takes its place, and after a second in any case. It is back with the main menu.
+#define ON_SCREEN(view) (AT(right_screen, "HMUI.Screen", "_rootViewController", void *) = (view))
+#define ACTIVE(view, yes) (AT(view, "HMUI.ViewController", "_isActivated", bool) = (yes))
+    void *scores = game_new("PlatformLeaderboardViewController");
+    for (int stuck = 0; stuck < 2; stuck++) {  // The game may still call the page active then.
+        ACTIVE(menu, false), ACTIVE(g_page.view, stuck), ON_SCREEN(NULL), frame(), frame(), assert(MENU(g_page.view).on);
+        ON_SCREEN(scores), frame(), assert(!MENU(g_page.view).on), frame(), assert(!MENU(g_page.view).on);
+        ACTIVE(menu, true), frame(), assert(!MENU(g_page.view).on);  // Its leaderboard is still there.
+        ON_SCREEN(g_page.view), ACTIVE(g_page.view, true), frame(), assert(MENU(g_page.view).on && right == g_page.view);
+    }
+    ACTIVE(menu, false), ACTIVE(g_page.view, false), ON_SCREEN(NULL);
+    for (int i = 0; i < 6; i++) frame(), assert(MENU(g_page.view).on);
+    frame(), assert(!MENU(g_page.view).on), ACTIVE(menu, true), ON_SCREEN(g_page.view), ACTIVE(g_page.view, true), frame(), assert(MENU(g_page.view).on);
 
     // Open: a search without words, sorted as on Quest. The next page is asked for before it is needed.
     click(g_page.browse), assert(finder.starts == 1 && finder.sort == 3 && !finder.filter && finder.mods == 5 && !finder.words[0] && !seen(g_page.browse));
@@ -191,7 +209,7 @@ int main(void) {
     orb = &game_api, game_menus();
     DEF("TMPro.TMP_Text", "set_text", 1, write_text), DEF("UnityEngine.Object", "Internal_CloneSingleWithParent", 3, copy_window), DEF("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, all_objects);
     DEF("HMUI.InputFieldView", "get_text", 0, read_words_of), DEF("HMUI.InputFieldView", "set_text", 1, write_words_of), DEF("UIKeyboardManager", "HandleKeyboardOkButton", 0, keyboard_ok), DEF("UnityEngine.Texture2D", "SetPixels32", 1, paint);
-    DEF("HMUI.FlowCoordinator", "SetRightScreenViewController", 2, set_right), DEF(PROMPT, "Init", 6, init), DEF("BeatmapLevelsModel", "GetBeatmapLevel", 1, level_named), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_with);
+    DEF("HMUI.FlowCoordinator", "SetRightScreenViewController", 2, set_right), DEF("UnityEngine.GameObject", "get_activeSelf", 0, is_on), DEF(PROMPT, "Init", 6, init), DEF("BeatmapLevelsModel", "GetBeatmapLevel", 1, level_named), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_with);
     DEF("LevelSelectionFlowCoordinator", "Setup", 1, setup_solo), DEF("MainMenuViewController", "HandleMenuButton", 1, menu_button);
     assert(!start() && strstr(game_log, "needs SongCore") && !started && !orbeats_maps_v1.want(A));
     songs_live.refresh = refreshes, songs_live.has = has, songs_work = 5, module_symbol = live_symbol;

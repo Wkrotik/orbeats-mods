@@ -12,14 +12,14 @@
 #define STATE "LevelSelectionFlowCoordinator/State"
 #define PAGE_FIELDS(X) \
     X(flow_menu, FLOW, "_mainMenuViewController") X(flow_prompt, FLOW, "_simpleDialogPromptViewController") X(flow_solo, FLOW, "_soloFreePlayFlowCoordinator") X(flow_model, FLOW, "_beatmapLevelsModel") \
-    X(right, "HMUI.FlowCoordinator", "_providedRightScreenViewController") X(view_on, "HMUI.ViewController", "_isActivated") X(physics, "VRUIControls.VRGraphicRaycaster", "_physicsRaycaster") \
+    X(right, "HMUI.FlowCoordinator", "_providedRightScreenViewController") X(view_on, "HMUI.ViewController", "_isActivated") X(screens, "HMUI.FlowCoordinator", "_screenSystem") X(right_screen, "HMUI.ScreenSystem", "_rightScreen") X(on_screen, "HMUI.Screen", "_rootViewController") X(physics, "VRUIControls.VRGraphicRaycaster", "_physicsRaycaster") \
     X(prompt_title, PROMPT, "_titleText") X(prompt_text, PROMPT, "_messageText") X(prompt_buttons, PROMPT, "_buttons") \
     X(step_down, "StepValuePicker", "_decButton") X(step_up, "StepValuePicker", "_incButton") X(step_text, "StepValuePicker", "_valueText") \
     X(state_category, STATE, "levelCategory") X(state_pack, STATE, "beatmapLevelPack") X(state_level, STATE, "beatmapLevel")
 #define PAGE_METHODS(X) \
     X(raycaster, "HMUI.ViewController", "get_graphicRaycaster", 0) X(set_right, "HMUI.FlowCoordinator", "SetRightScreenViewController", 2) X(prompt_init, PROMPT, "Init", 6) \
     X(level_of, "BeatmapLevelsModel", "GetBeatmapLevel", 1) X(pack_of, "BeatmapLevelsModel", "GetLevelPackForLevelId", 1) X(solo_setup, "LevelSelectionFlowCoordinator", "Setup", 1) \
-    X(menu_button, "MainMenuViewController", "HandleMenuButton", 1) X(usable, "UnityEngine.UI.Selectable", "set_interactable", 1)
+    X(menu_button, "MainMenuViewController", "HandleMenuButton", 1) X(usable, "UnityEngine.UI.Selectable", "set_interactable", 1) X(is_on, "UnityEngine.GameObject", "get_activeSelf", 0)
 #define PAGE_CLASSES(X) X(prompt, PROMPT) X(rect, "UnityEngine.RectTransform") X(state, STATE) X(row, "NamedIntListSettingsController") X(picker, "StepValuePicker")
 #define X(id, cls, name) static int f_##id;
 PAGE_FIELDS(X)
@@ -297,10 +297,26 @@ static void show_page(void *flow, bool on, int animation) {
     g_given = on && make_page(flow);
     CALL(set_right, void, (void *, void *, int), flow, g_given ? g_page.view : NULL, animation);
 }
+// The page fades out when another menu opens. Solo puts its leaderboard there before that is done: then the game forgets the page, which stays under the leaderboard. Its own main menu has nothing on the right.
+static void leave_screen(uint64_t time) {
+    static uint64_t left;  // When the main menu was left.
+    if (!bs_alive(g_flow) || !bs_alive(g_page.view)) return;
+    void *menu = BS_FIELD(void *, g_flow, f_flow_menu), *screens = BS_FIELD(void *, g_flow, f_screens), *right = bs_alive(screens) ? BS_FIELD(void *, screens, f_right_screen) : NULL;
+    void *there = bs_alive(right) ? BS_FIELD(void *, right, f_on_screen) : NULL, *go = CALL(comp_go, void *, (void *), g_page.view);
+    if (bs_alive(menu) && BS_FIELD(bool, menu, f_view_on)) {
+        left = 0;
+        if (there == g_page.view && BS_FIELD(bool, g_page.view, f_view_on) && !CALL(is_on, bool, (void *), go)) activate(go, true);
+        return;
+    }
+    if (!left) left = time;
+    const bool taken = bs_alive(there) && there != g_page.view;
+    if ((taken || time - left > 1000000) && CALL(is_on, bool, (void *), go)) activate(go, false);
+}
 static void page_frame(bool wanted) {
     static uint64_t next;
     const uint64_t time = sceKernelGetProcessTime();
     if (!g_works) return;
+    leave_screen(time);
     if (wanted != g_given && bs_alive(g_flow)) {  // It was switched on or off in Mod Settings, left of the main menu.
         void *menu = BS_FIELD(void *, g_flow, f_flow_menu);
         if (!bs_alive(menu) || !BS_FIELD(bool, menu, f_view_on)) return;

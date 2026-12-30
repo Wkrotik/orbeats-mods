@@ -22,8 +22,9 @@ static void update_menu(void *menu) { assert(lists == 2 && !AT(menu, SONG_MENU, 
 static void *every_menu(void *type) { return type == game_class(SONG_MENU) ? menus : menu_materials(type); }
 static void added_while_running(void) {
     const struct orb_live *live = &orbeats_live_songs_v1;
-    the_model = game_new("BeatmapLevelsModel"), menus = game_array(NULL, 2);
-    for (int i = 0; i < 2; i++) ITEM(menus, i, void *) = game_new(SONG_MENU), AT(ITEM(menus, i, void *), SONG_MENU, "_customLevelPacks", void *) = the_model;
+    the_model = game_new("BeatmapLevelsModel"), menus = game_array(NULL, 3);
+    for (int i = 0; i < 3; i++) ITEM(menus, i, void *) = game_new(SONG_MENU), AT(ITEM(menus, i, void *), SONG_MENU, "_customLevelPacks", void *) = AT(ITEM(menus, i, void *), SONG_MENU, "_allOfficialBeatmapLevelPacks", void *) = the_model;
+    AT(ITEM(menus, 2, void *), SONG_MENU, "_allOfficialBeatmapLevelPacks", void *) = NULL;  // One that was never opened: the game would add the songs to a list that it does not have.
     ((struct object *)ITEM(menus, 1, void *))->alive = NULL;  // One that the game has destroyed.
     changed = true, assert(!strcmp(live->mark, ORB_LIVE_MARK) && !live->refresh() && !live->times());  // The game has not loaded its list yet.
     orbeats_songs_v1.loaded(the_model, 5), assert(lists == 1 && live->works() == 5 && game_kept(the_model));
