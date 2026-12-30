@@ -1,9 +1,9 @@
 {
   "name": "Quick Restart",
   "author": "OrBeats, after ethanp4",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Hold the button that pauses the game to begin the song again: while you play, in the pause menu, or while you fail. You choose for how long.",
   "license": "GPL-3.0-only",
   "origin": "https://github.com/ethanp4/quick-restart",
-  "orbeats": "0.10.0"
+  "orbeats": "0.25.0"
 }

@@ -100,7 +100,8 @@ static bool dress(struct model *m, void *controller, const char *name, uint32_t 
         void *root = new_object("CustomNote", body, layer);
         hold(&d->part[slot], root);
         void *tr = CALL(go_tr, void *, (void *), root);
-        if (flat) CALL(tr_scale, void, (void *, const struct v3 *), tr, &(struct v3){ 1, 0.25f, 1 });
+        const float size = kind == BSM_BOMB ? 1 : orb_number(&note_size) / 100;
+        CALL(tr_scale, void, (void *, const struct v3 *), tr, &(struct v3){ size, flat ? 0.25f * size : size, size });
         for (uint32_t i = 0; i < m->b.nmesh; i++) {
             if (m->b.mesh[i].hand != part) continue;
             void *mesh = new_object("Mesh", tr, layer);

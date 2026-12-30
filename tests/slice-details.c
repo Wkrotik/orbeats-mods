@@ -53,7 +53,11 @@ int main(void) {
     CLICK(g_page.back), CLICK(g_page.place[8].button);
     const struct view *any = &g_page.view[4];
     assert(!strcmp(text_of(any->text), "100.0 <color=#999999>x3") && fabsf(fabsf(remainderf(turn_of(any->line), 180)) - 90) < 0.01f && fabsf(MENU(any->line).x) < 0.01f && fabsf(fabsf(MENU(any->line).y) - 1.6f) < 0.01f);
-    CLICK(g_page.back), CLICK(g_page.reset), assert(menu_count == made && !strcmp(text_of(g_page.place[2].label), "") && !g_cuts[2][16].cuts);
+    // Its own screen can be pointed at, and leaves when the song goes on.
+    void *const screen = g_page.screen.go;
+    assert(MENU(screen).on), GAME("PauseMenuManager", "StartResumeAnimation", (void *, void *), menu, NULL), assert(!MENU(screen).on);
+    GAME("PauseMenuManager", "ShowMenu", (void *, void *), menu, NULL), assert(MENU(screen).on && g_page.screen.go == screen && MENU(g_page.grid).on);
+    CLICK(g_page.place[8].button), CLICK(g_page.back), CLICK(g_page.reset), assert(menu_count == made && !strcmp(text_of(g_page.place[2].label), "") && !g_cuts[2][16].cuts);
     in_results.now = 0, GAME("ResultsViewController", "DidActivate", (void *, bool, bool, bool, void *), results, true, true, true, NULL), assert(menu_count == made);
     puts("cuts, places and notes: all good");
 }

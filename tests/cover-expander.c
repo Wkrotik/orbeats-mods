@@ -1,6 +1,7 @@
 // The cover is changed once, and its brightness each time.
 #define MOD_ID "cover-expander"
 #define MOD_VERSION "test"
+#include <math.h>
 #include "game.h"
 #include "../mods/cover-expander/mod.c"
 static struct { void *tr; struct vec3 at; } places[5];
@@ -21,7 +22,7 @@ int main(void) {
 #define OPEN() GAME("StandardLevelDetailViewController", "DidActivate", (void *, bool, bool, bool, void *), page, true, true, true, NULL)
     OPEN(), assert(!first);
     ORB_FIELD(void *, page, f_view) = view, ORB_FIELD(void *, view, f_bar) = bar, ORB_FIELD(void *, bar, f_cover) = cover, ORB_FIELD(void *, bar, f_one_line) = text, ORB_FIELD(float, cover, f_skew) = 0.18f, place(text)->x = 3;
-    OPEN(), assert(first == 1 && refreshed == 1 && MENU(cover).w == 70.5f && MENU(cover).h == 58 && place(cover)->y == -56 && place(text)->x == -11 && color.r == 0.5f);
-    shade.now = 0, OPEN(), assert(first == 1 && place(text)->x == -11 && color.r == 0.3f);
+    OPEN(), assert(first == 1 && refreshed == 1 && MENU(cover).w == 70.5f && MENU(cover).h == 58 && place(cover)->y == -56 && place(text)->x == -11 && color.r == 0.5f && fabsf(color.a - 0.8f) < 0.001f);
+    shade.option.now = 4, OPEN(), assert(first == 1 && place(text)->x == -11 && fabsf(color.r - 0.3f) < 0.001f);
     puts("cover: all good");
 }

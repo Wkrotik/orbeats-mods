@@ -4,12 +4,16 @@
 
 ORB_SWITCH(debris, "Hide note debris", true)
 ORB_SWITCH(burn_marks, "Hide burn marks on the floor", true)
-// Preserve saved 0/1 values, reduce only the two emission counts, never gameplay.
-ORB_CHOICE(sparks, "Cut particles", 0, "Original", "Off", "Half", "Quarter", "Sparks only", "Explosions only")
+// The numbers of ParticleTuner for PC, by Caeden117.
+ORB_NUMBER(sparkles_, "Sparks of a cut", 100, 0, 500, 10, 0, "%")
+ORB_NUMBER(explosions_, "Explosion of a cut", 100, 0, 500, 10, 0, "%")
+ORB_NUMBER(life_, "How long they last", 100, 10, 500, 10, 0, "%")
+ORB_SWITCH(rainbow, "Cuts in every color", false)
 ORB_SWITCH(bombs, "Hide bomb explosions", false)
 ORB_SWITCH(scores, "Hide score numbers", false)
 ORB_SWITCH(clash, "Hide the clash of sabers", false)
 ORB_SWITCH(beat_lines, "Hide lines on the floor", false)
+ORB_MORE(&rainbow, &scores, &clash, &beat_lines)
 
 struct color { float r, g, b, a; };
 struct color32 { uint32_t rgba; };
@@ -20,14 +24,25 @@ static void hk_debris(void *self, int kind, struct vec3 point, struct vec3 norma
     if (!orb_on(&debris)) o_debris(self, kind, point, normal, speed, saber, note, turn, scale, color, next, move, method);
 }
 
+static int many(int n, float percent) { return n <= 0 ? n : (int)((float)n * percent / 100 + 0.5f); }
+static struct color32 next_color(struct color32 was) {  // Around the circle of colors, in steps that never look alike twice in a row.
+    static float hue;
+    hue += 0.381966f, hue -= (float)(int)hue;
+    uint32_t out = was.rgba & 0xFF000000u;
+    for (int i = 0; i < 3; i++) {
+        float at = hue * 6 + (float)(i * 2), part;
+        at -= at >= 6 ? 6 : 0, part = at < 1 ? 1 : at < 2 ? 2 - at : at < 4 ? 0 : at < 5 ? at - 4 : 1;
+        out |= (uint32_t)(part * 255) << 8 * i;
+    }
+    return (struct color32){ out };
+}
 static void (*o_sparks)(void *, struct vec3, struct vec3, struct vec3, float, struct vec3, struct color32, int, int, float, const void *);
 static void hk_sparks(void *self, struct vec3 point, struct vec3 normal, struct vec3 saber, float speed, struct vec3 move, struct color32 color, int sparkles, int explosions, float life,
                       const void *method) {
-    if (sparks.now == 1) return;
-    int divisor = sparks.now == 2 ? 2 : sparks.now == 3 ? 4 : 1;
-    if (sparks.now == 4) explosions = 0;
-    if (sparks.now == 5) sparkles = 0;
-    o_sparks(self, point, normal, saber, speed, move, color, sparkles / divisor, explosions / divisor, life, method);
+    sparkles = many(sparkles, orb_number(&sparkles_)), explosions = many(explosions, orb_number(&explosions_));
+    if (sparkles <= 0 && explosions <= 0) return;
+    if (orb_on(&rainbow)) color = next_color(color);
+    o_sparks(self, point, normal, saber, speed, move, color, sparkles, explosions, life * orb_number(&life_) / 100, method);
 }
 
 static void (*o_bomb)(void *, struct vec3, const void *);
@@ -56,4 +71,4 @@ static bool start(void) {
         && orb->hook("SaberClashEffect", "Start", 0, (void *)hk_clash_effect, (void **)&o_clash_effect)
         && orb->hook("BeatLineManager", "Start", 0, (void *)hk_lines, (void **)&o_lines);
 }
-ORB_MOD("Tweaks", start, &debris, &burn_marks, &sparks, &bombs, &scores, &clash, &beat_lines)
+ORB_MOD("Tweaks", start, &sparkles_.option, &explosions_.option, &life_.option, &debris, &burn_marks, &bombs)

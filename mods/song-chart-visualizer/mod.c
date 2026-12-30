@@ -9,6 +9,16 @@
 ORB_SWITCH(warning, "Say when the hardest part comes", true)
 ORB_SWITCH(background, "Dark background", false)
 ORB_CHOICE(place, "Place", 0, "Below the notes", "Above the notes")
+ORB_NUMBER(darkness, "How dark the background is", 50, 10, 100, 10, 0, "%")
+ORB_COLOR(ink_color, "Color of the chart", 0xFFFFFF)
+ORB_COLOR(dot_color, "Color of the point", 0x00FF00)
+ORB_NUMBER(solid, "Opacity of the chart", 60, 10, 100, 5, 0, "%")
+ORB_NUMBER(big, "Size", 100, 30, 200, 10, 0, "%")
+ORB_NUMBER(side, "Move to the right", 0, -40, 40, 1, 1, " m")
+ORB_NUMBER(up, "Move up", 0, -20, 40, 1, 1, " m")
+ORB_NUMBER(away, "Move away", 0, -30, 80, 1, 1, " m")
+ORB_NUMBER(lean, "Tilt", 0, -90, 90, 5, 0, "°")
+ORB_MORE(&solid.option, &big.option, &side.option, &up.option, &away.option, &lean.option)
 
 #define SETUP "GameplayCoreSceneSetupData"
 #define CLOCK "AudioTimeSyncController"
@@ -107,19 +117,21 @@ static void build(void *clock) {
     void *material = flat_material(), *go;
     if (!picture_from_pixels(&g_picture, g_pixels, WIDE, HIGH)) return;
     const bool above = place.now || g_turns;
-    g_screen = new_screen("SongChartVisualizer", above ? (struct vec3){ 0, 3.5f, 3 } : (struct vec3){ 0, -0.4f, 2.25f }, above ? (struct vec3){ -30, 0, 0 } : (struct vec3){ 35, 0, 0 }, 0.02f, WIDE * UNIT, HIGH * UNIT);
+    struct vec3 at = above ? (struct vec3){ 0, 3.5f, 3 } : (struct vec3){ 0, -0.4f, 2.25f };
+    at.x += orb_number(&side), at.y += orb_number(&up), at.z += orb_number(&away);
+    g_screen = new_screen("SongChartVisualizer", at, (struct vec3){ (above ? -30 : 35) + orb_number(&lean), 0, 0 }, 0.02f * orb_number(&big) / 100, WIDE * UNIT, HIGH * UNIT);
     if (orb_on(&background)) {
         void *dark = new_image(g_screen.tr, material, "Background", &go);
-        CALL(sprite, void, (void *, void *), dark, white_picture()), CALL(tint, void, (void *, struct rgba), dark, (struct rgba){ 0, 0, 0, 0.5f });
+        CALL(sprite, void, (void *, void *), dark, white_picture()), CALL(tint, void, (void *, struct rgba), dark, (struct rgba){ 0, 0, 0, orb_number(&darkness) / 100 });
         put(CALL(go_tr, void *, (void *), go), 0, 0, WIDE * UNIT + 10, HIGH * UNIT);
     }
     void *chart = new_image(g_screen.tr, material, "Chart", &go);
-    CALL(sprite, void, (void *, void *), chart, g_picture.sprite), CALL(tint, void, (void *, struct rgba), chart, (struct rgba){ 1, 1, 1, 0.6f });
+    CALL(sprite, void, (void *, void *), chart, g_picture.sprite), CALL(tint, void, (void *, struct rgba), chart, (struct rgba){ orb_part(&ink_color, 0), orb_part(&ink_color, 1), orb_part(&ink_color, 2), orb_number(&solid) / 100 });
     put(CALL(go_tr, void *, (void *), go), 0, 0, WIDE * UNIT, HIGH * UNIT);
     // On a canvas of its own: moving it would otherwise make the game lay out everything again.
     void *dot = new_image(g_screen.tr, material, "You", &go);
     CALL(go_add, void *, (void *, void *), go, type_object(k_canvas));
-    CALL(sprite, void, (void *, void *), dot, white_picture()), CALL(tint, void, (void *, struct rgba), dot, (struct rgba){ 0, 1, 0, 1 });
+    CALL(sprite, void, (void *, void *), dot, white_picture()), CALL(tint, void, (void *, struct rgba), dot, (struct rgba){ orb_part(&dot_color, 0), orb_part(&dot_color, 1), orb_part(&dot_color, 2), 1 });
     g_cursor = CALL(go_tr, void *, (void *), go), put(g_cursor, 0, 0, 2, 2), CALL(tr_turn, void, (void *, struct vec3), g_cursor, (struct vec3){ 0, 0, 45 });
     BS_KEEP(g_screen), BS_KEEP(g_cursor);
     put_cursor(dot_of(0));
@@ -183,4 +195,4 @@ static bool start(void) {
     return ok && bs_hook("GameplayCoreInstaller", "InstallBindings", 0, (void *)hk_install, (void **)&o_install) && bs_hook("ScoreUIController", "Start", 0, (void *)hk_score, (void **)&o_score)
         && bs_hook(CLOCK, "Update", 0, (void *)hk_update, (void **)&o_update);
 }
-ORB_MOD("SongChartVisualizer", start, &warning, &background, &place)
+ORB_MOD("SongChartVisualizer", start, &warning, &background, &place, &darkness.option, &ink_color, &dot_color)

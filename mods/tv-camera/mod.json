@@ -1,10 +1,10 @@
 {
   "name": "TV Camera",
   "author": "Kinsi, for the PS4 by HyperNfs",
-  "version": "1.0.3",
-  "description": "Gives the TV a view of its own: smooth first person, third person, or your own camera files from Camera2 for PC. Choose one on the Mods page in Beat Saber.",
+  "version": "1.1.0",
+  "description": "Gives the TV a view of its own: smooth first person, third person, or your own camera files from Camera2 for PC. On the Mods page in Beat Saber you choose where the camera stands, what it looks at, its field of view and what the TV shows. In a replay the TV can show what you saw when you played.",
   "warning": "This can lower the frame rate in the headset, because the PS4 draws a second view. Remove it if the game starts to stutter.",
   "license": "GPL-3.0-only, with parts under MIT",
   "origin": "https://github.com/kinsi55/CS_BeatSaber_Camera2",
-  "orbeats": "0.11.0"
+  "orbeats": "0.26.0"
 }

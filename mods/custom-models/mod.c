@@ -101,6 +101,7 @@ METHODS(X)
     X(saber_colors, "SaberModelController", "_colorManager") \
     X(saber_trail, "SaberModelController", "_saberTrail") \
     X(trail_time, "SaberTrail", "_trailDuration") \
+    X(trail_white, "SaberTrail", "_whiteSectionMaxDuration") \
     X(light_colors, "LightWithIdManager", "_colors") \
     X(rings, "TrackLaneRingsManager", "_rings") \
     X(handle_colors, "SetSaberGlowColor", "_colorManager") \
@@ -235,6 +236,13 @@ static void models_defaults(void) {
     g_menu_wait = 2;
 }
 ORB_DEFAULTS(models_defaults)
+// The sizes are only for the eye, as in CustomSabersLite and CustomNotes: what a cut is judged by never changes. They count from the next song on.
+ORB_NUMBER(saber_long, "Length of the sabers", 100, 50, 150, 5, 0, "%")
+ORB_NUMBER(saber_thick, "Thickness of the sabers", 100, 30, 300, 10, 0, "%")
+ORB_NUMBER(trail_long, "Length of the trails", 100, 0, 300, 10, 0, "%")
+ORB_NUMBER(trail_wide, "Width of the trails", 100, 10, 200, 10, 0, "%")
+ORB_SWITCH(trail_white, "White part of the game's trails", true)
+ORB_NUMBER(note_size, "Size of the notes", 100, 50, 150, 5, 0, "%")
 // The mark is written once everything works.
 __attribute__((visibility("default"))) struct bs_settings bsmod_settings_v3 = { "", "Custom Models", { { ORB_SABERS_ROW, saber_value, saber_step, false }, { ORB_NOTES_ROW, notes_value, notes_step, false }, { ORB_STAGE_ROW, stage_value, stage_step, false },
             { ORB_MENU_STAGE_ROW, menu_stage_value, menu_stage_step, false }, { ORB_TURN_STAGE_ROW, turn_stage_value, turn_stage_step, false },
@@ -583,6 +591,13 @@ static void menu_hands(void) {
     }
 }
 
+// Where a hand hangs whose controller is off: beside the body and pointing ahead and down, whatever the head looks at.
+static struct bsm_pose hand_at_rest(const struct bsm_pose *head, int right) {
+    const float *q = head->q, turn = atan2f(2 * (q[0] * q[2] + q[3] * q[1]), 1 - 2 * (q[0] * q[0] + q[1] * q[1])), s = sinf(turn), c = cosf(turn), x = right ? 0.25f : -0.25f, z = 0.1f;
+    const struct quat4 way = q_mul((struct quat4){ 0, sinf(turn / 2), 0, cosf(turn / 2) }, (struct quat4){ 0.3826834f, 0, 0, 0.9238795f });
+    return (struct bsm_pose){ .p = { head->p[0] + x * c + z * s, head->p[1] - 0.7f, head->p[2] - x * s + z * c }, .q = { way.x, way.y, way.z, way.w } };
+}
+
 // Once per frame, after the hands have moved. `camera` is the headset.
 static void character_draw(void *camera, bool song, double now) {
     static double before;
@@ -599,14 +614,19 @@ static void character_draw(void *camera, bool song, double now) {
         menu_hands();
         left = g_hands[0][0].obj, right = g_hands[0][1].obj;
     }
-    if (!bs_alive(camera) || !shown(left) || !shown(right)) return;  // paused or loading: it stands still
-    struct bsm_pose in[3] = { pose_of(camera), pose_of(left), pose_of(right) };
+    const bool have[2] = { shown(left), shown(right) };
+    if (!bs_alive(camera) || (!have[0] && !have[1])) return;  // paused or loading: it stands still
+    struct bsm_pose in[3] = { pose_of(camera) };
+    for (int i = 0; i < 2; i++) if (have[i]) in[1 + i] = pose_of(i ? right : left);
     struct v3 eye = v3_of(in[0].p);
     if (bs_alive(g_player.obj)) {
         memcpy(in[0].p, &BS_FIELD(float, g_player.obj, f_head_pos), 12);
         memcpy(in[0].q, &BS_FIELD(float, g_player.obj, f_head_rot), 16);
     }
     const struct v3 head = v3_of(in[0].p);
+    for (int i = 0; i < 2; i++) if (!have[i]) in[1 + i] = hand_at_rest(&in[0], i);
+    static int told = 3;
+    if (told != (have[0] | have[1] << 1)) told = have[0] | have[1] << 1, bs_log("character: %s", told == 3 ? "both controllers are there" : told == 1 ? "no right controller, that hand rests" : "no left controller, that hand rests");
     if (own) {
         if (!avatar_draw(in)) return;
     } else {
@@ -684,6 +704,8 @@ static void show_saber(struct model *m, void *parent, void *handle, int hand, vo
         if (s->custom & 1) CALL(mat_color, void, (void *, struct color), m->mat[hand][i], model_shader_tint(s, c, tone));
     }
     void *root = show_model(m, parent, hand, layer);
+    const float thick = orb_number(&saber_thick) / 100;
+    CALL(tr_scale, void, (void *, const struct v3 *), root, &(struct v3){ thick, thick, orb_number(&saber_long) / 100 });
     int n = 0;
     while (n < 8 && bs_alive(g_live[n].root.obj)) n++;
     if (n == 8) { bs_log("too many sabers, this one has no effects"); return; }
@@ -735,7 +757,11 @@ static void live_draw(struct live *l, double now, struct v3 eye) {
         if (x->sparks) {
             sparks_step(f, x->sparks, k, &in, alpha, g_cut[l->hand]);
             sparks_draw(f, x->sparks, &local, eye, l->color, pos, color);
-        } else fx_trail(f, k, &local, eye, l->color, alpha, scale, pos, color);
+        } else {
+            static struct bsm_fx sized;
+            sized = *f, sized.length *= orb_number(&trail_long) / 100, sized.width *= orb_number(&trail_wide) / 100;
+            fx_trail(&sized, k, &local, eye, l->color, trail_long.option.now ? alpha : 0, f->kind == BSM_TIP ? scale : scale * orb_number(&trail_wide) / 100, pos, color);
+        }
         CALL(mesh_pos, void, (void *, void *), x->mesh.obj, x->pos.obj);
         CALL(mesh_colors, void, (void *, void *), x->mesh.obj, x->color.obj);
     }
@@ -776,7 +802,9 @@ static void hk_saber_init(void *self, void *parent, void *saber, struct color ti
     void *colors = BS_FIELD(void *, self, f_saber_colors), *trail = BS_FIELD(void *, self, f_saber_trail);
     struct model *m = colors && saber ? chosen(SABER) : NULL;
     if (m && trail && m->b.trail > 0) BS_FIELD(float, trail, f_trail_time) = m->b.trail;  // read when the trail starts
-    if (m && trail && m->b.trail == 0) CALL(enable, void, (void *, bool), trail, false);
+    if (trail && trail_long.option.now != 10) BS_FIELD(float, trail, f_trail_time) *= orb_number(&trail_long) / 100;
+    if (trail && !orb_on(&trail_white)) BS_FIELD(float, trail, f_trail_white) = 0;
+    if (trail && ((m && m->b.trail == 0) || !trail_long.option.now)) CALL(enable, void, (void *, bool), trail, false);
     o_saber_init(self, parent, saber, tint, method);
     if (!saber) return;
     int hand = CALL(saber_type, int, (void *), saber) == 1;
@@ -1043,4 +1071,4 @@ static bool start(void) {
     memcpy(bsmod_settings_v3.mark, BS_SETTINGS_MARK, sizeof(BS_SETTINGS_MARK));
     return true;
 }
-ORB_MOD("Custom Models", start, NULL)
+ORB_MOD("Custom Models", start, &saber_long.option, &saber_thick.option, &trail_long.option, &trail_wide.option, &trail_white, &note_size.option)

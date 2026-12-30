@@ -16,6 +16,26 @@ static void loaded(void);
 #define ORB_THIRD_PERSON "Third person"
 enum { MENU, SONG };
 
+// For the two views that come with the mod. Your own camera files say all of this themselves.
+ORB_NUMBER(side, "Third person: to the right", 20, -50, 50, 1, 1, " m")
+ORB_NUMBER(height, "Third person: height", 19, 0, 60, 1, 1, " m")
+ORB_NUMBER(behind, "Third person: behind you", 18, -50, 80, 1, 1, " m")
+ORB_SWITCH(face, "Third person: always face you", false)
+ORB_NUMBER(turn, "Third person: turn", -33, -180, 180, 3, 0, "°")
+ORB_NUMBER(tilt, "Third person: tilt down", 10, -90, 90, 5, 0, "°")
+ORB_NUMBER(wide, "Third person: field of view", 60, 30, 120, 5, 0, "°")
+ORB_NUMBER(first_wide, "First person: field of view", 75, 40, 120, 5, 0, "°")
+ORB_NUMBER(smoothing, "First person: smoothing", 10, 0, 20, 1, 0, "")
+ORB_NUMBER(back, "First person: further back", 0, 0, 20, 1, 1, " m")
+ORB_SWITCH(level, "First person: keep the picture level", true)
+ORB_SWITCH(eyes, "First person: a replay shows what was seen", true)
+ORB_CHOICE(walls, "Walls on the TV", 0, "Visible", "Only their frame", "Hidden")
+ORB_SWITCH(interface, "Score and texts on the TV", true)
+ORB_SWITCH(debris, "Note debris on the TV", true)
+ORB_SWITCH(sparks, "Cut particles on the TV", true)
+ORB_SWITCH(sixty, "60 pictures a second (from the next start)", false)
+ORB_MORE(&first_wide.option, &smoothing.option, &back.option, &level, &eyes, &walls, &interface, &debris, &sparks, &sixty)
+
 #define METHODS(X) \
     X(name, "UnityEngine.Object", "get_name", 0) \
     X(enable, "UnityEngine.Behaviour", "set_enabled", 1) \
@@ -30,7 +50,8 @@ enum { MENU, SONG };
     X(fov, "UnityEngine.Camera", "set_fieldOfView", 1) \
     X(mask, "UnityEngine.Camera", "get_cullingMask", 0) \
     X(set_mask, "UnityEngine.Camera", "set_cullingMask", 1) \
-    X(msaa, "UnityEngine.Camera", "set_allowMSAA", 1)
+    X(msaa, "UnityEngine.Camera", "set_allowMSAA", 1) \
+    X(all_of_type, "UnityEngine.Resources", "FindObjectsOfTypeAll", 1)
 #define X(id, cls, name, argc) static BsMethod *m_##id;
 METHODS(X)
 #undef X
@@ -38,12 +59,16 @@ METHODS(X)
     X(smooth, "SmoothCameraController", "_smoothCamera") \
     X(camera, "SmoothCamera", "_camera") \
     X(main, "SmoothCamera", "_mainCamera") \
-    X(song_time, "AudioTimeSyncController", "_songTime")
+    X(song_time, "AudioTimeSyncController", "_songTime") \
+    X(replayed, "PlayerTransforms", "_overrideHeadPos") \
+    X(seen_pos, "PlayerTransforms", "_headWorldPos") \
+    X(seen_rot, "PlayerTransforms", "_headWorldRot")
 #define X(id, cls, name) static int f_##id;
 FIELDS(X)
 #undef X
 
-static struct cam_config g_config[2];
+static BsClass *k_player;
+static struct cam_config g_file[2], g_config[2];  // As the file says, and with the options.
 static struct cam_script g_script[2];
 static bool g_on[2], g_has_script[2];
 static struct bs_pick g_pick[2] = {  // the camera file for each; none: the TV shows the headset
@@ -62,6 +87,38 @@ static void (*o_song)(void *, float, const BsMethod *);
 
 // ---------------------------------------------------------------- files
 
+// What the player has set for First person and Third person.
+static void tune(int scene) {
+    struct cam_config *c = &g_config[scene];
+    *c = g_file[scene];
+    const bool first = !strcmp(g_pick[scene].now, ORB_FIRST_PERSON);
+    if (!first && strcmp(g_pick[scene].now, ORB_THIRD_PERSON)) return;
+    c->third = !first;
+    if (first) {
+        const int s = smoothing.option.now;
+        c->fov = orb_number(&first_wide);
+        c->smooth_rot = s ? 4 * powf(2, (float)(10 - s) / 3) : 1e6f, c->smooth_pos = s ? 2.5f * c->smooth_rot : 1e6f;
+        c->pos = (struct vec){ 0, 0, -orb_number(&back) }, c->rot = (struct vec){ 0, 0, 0 }, c->pivot = true;
+        c->limit[5][0] = orb_on(&level) ? 0 : -INFINITY, c->limit[5][1] = orb_on(&level) ? 0 : INFINITY;
+    } else {
+        c->fov = orb_number(&wide), c->face = orb_on(&face);
+        c->pos = (struct vec){ orb_number(&side), orb_number(&height), -orb_number(&behind) }, c->rot = (struct vec){ orb_number(&tilt), orb_number(&turn), 0 };
+    }
+    c->keep = ~0u, c->hide = walls.now == 1 ? 1u << 25 : walls.now == 2 ? 1u << 11 | 1u << 25 : 0;
+    if (!orb_on(&interface)) c->hide |= 1u << 5;
+    if (!orb_on(&debris)) c->hide |= 1u << 9;
+    if (!orb_on(&sparks)) c->hide |= 1u << 16;
+    c->fps = orb_on(&sixty) ? 60 : 30;
+}
+static bool changed(void) {  // Whether an option is another one than in the last frame.
+    static int before[17];
+    const int now[17] = { side.option.now, height.option.now, behind.option.now, face.now, turn.option.now, tilt.option.now, wide.option.now, first_wide.option.now, smoothing.option.now,
+                          back.option.now, level.now, eyes.now, walls.now, interface.now, debris.now, sparks.now, sixty.now };
+    if (!memcmp(before, now, sizeof(now))) return false;
+    memcpy(before, now, sizeof(now));
+    return true;
+}
+
 // Read at every song start, so an edited file works without restarting the game.
 static void load(int scene) {
     static struct json_reader reader;
@@ -71,10 +128,12 @@ static void load(int scene) {
     if (!g_pick[scene].now[0]) return;
     snprintf(path, sizeof(path), FOLDER "/%s.json", g_pick[scene].now);
     if (!bs_read_text(path, text, sizeof(text))) { bs_log("%s: cannot be read", path); return; }
-    struct cam_config *c = &g_config[scene];
+    struct cam_config *c = &g_file[scene];
     const char *why = cam_load(c, &reader, text);
     if (why) { bs_log("%s: %s", path, why); return; }
     g_on[scene] = true;
+    tune(scene);
+    c = &g_config[scene];
     bs_log("%s: %s person, FOV %d", path, c->third ? "third" : "first", (int)c->fov);
     if (!c->third || !c->nscripts || (scene == MENU && !c->script_in_menu)) return;
     char file[160];
@@ -173,6 +232,27 @@ static int scene_of(void *smooth) {
     return s && BS_FIELD(int, s, 0x10) > 0 && BS_FIELD(uint16_t, s, 0x14 + 2) == 'e' ? MENU : SONG;  // MEnu... or MAin...: the second letter tells
 }
 
+static void *g_camera[2];  // Of the menu and the song. Only compared: whose layers these are, before the mod took some away.
+static int g_layers[2];
+static void look(void *camera, int scene) {
+    const struct cam_config *c = &g_config[scene];
+    const int mask = c->third ? g_layers[scene] | BODY : g_layers[scene] & ~BODY;  // from the player's own eyes they would be in the way
+    BS_CODE(m_set_mask, void, void *, int)(camera, (int)((unsigned)mask & ~c->hide & c->keep), m_set_mask);
+}
+
+// In a replay the game is told where the head was. The headset itself is somewhere else.
+static void *g_player[4];
+static void find_players(void) {
+    void *all = BS_CODE(m_all_of_type, void *, void *)(il2cpp_type_get_object(il2cpp_class_get_type(k_player)), m_all_of_type);
+    memset(g_player, 0, sizeof(g_player));
+    for (int i = 0, n = 0; all && i < BS_FIELD(int, all, 0x18) && n < 4; i++) if (bs_alive(BS_FIELD(void *, all, 0x20 + 8 * i))) g_player[n++] = BS_FIELD(void *, all, 0x20 + 8 * i);
+    BS_KEEP(g_player);
+}
+static void *replayed(void) {
+    for (int i = 0; i < 4; i++) if (bs_alive(g_player[i]) && BS_FIELD(bool, g_player[i], f_replayed)) return g_player[i];
+    return NULL;
+}
+
 // Gives a camera of the game the picked file, or switches it off.
 static void apply(void *smooth, int scene) {
     load(scene);
@@ -184,9 +264,8 @@ static void apply(void *smooth, int scene) {
     void *camera = BS_FIELD(void *, smooth, f_camera);
     const struct vec zero = { 0, 0, 0 };
     BS_CODE(m_init, void, void *, float, float, float, bool, struct vec, struct vec)(smooth, c->fov, 1, 1, false, zero, zero, m_init);
-    int mask = BS_CODE(m_mask, int, void *)(camera, m_mask);
-    mask = c->third ? mask | BODY : mask & ~BODY;  // from the player's own eyes they would be in the way
-    BS_CODE(m_set_mask, void, void *, int)(camera, (int)((unsigned)mask & ~c->hide & c->keep), m_set_mask);
+    if (camera != g_camera[scene]) g_camera[scene] = camera, g_layers[scene] = BS_CODE(m_mask, int, void *)(camera, m_mask);
+    look(camera, scene);
     BS_CODE(m_msaa, void, void *, bool)(camera, !c->no_msaa, m_msaa);
 }
 
@@ -197,6 +276,7 @@ static void hk_start(void *self, const BsMethod *method) {
     void *smooth = BS_FIELD(void *, self, f_smooth);
     if (!smooth || !BS_FIELD(void *, smooth, f_main) || !BS_FIELD(void *, smooth, f_camera)) { o_start(self, method); return; }
     int scene = scene_of(smooth);
+    g_camera[scene] = NULL;
     if (scene == MENU) {
         if (handle) il2cpp_gchandle_free(handle);
         handle = il2cpp_gchandle_new(smooth, false);
@@ -213,6 +293,12 @@ static void menu_step(int direction) {
     if (bs_alive(g_menu)) apply(g_menu, MENU);
 }
 static void song_step(int direction) { bs_pick_step(&g_pick[SONG], direction); bs_picks_save(CHOICE, &g_pick[MENU], &g_pick[SONG]); }
+static void both_back(void) {
+    for (int i = 0; i < 2; i++) strcpy(g_pick[i].now, ORB_FIRST_PERSON);
+    bs_picks_save(CHOICE, &g_pick[MENU], &g_pick[SONG]);
+    if (bs_alive(g_menu)) apply(g_menu, MENU);
+}
+ORB_DEFAULTS(both_back)
 // The page finds this by its name. The mark is written when the mod runs.
 __attribute__((visibility("default"))) struct { char mark[16]; const char *title; struct bs_setting list[3]; } bsmod_settings_v3 = { "", "TV Camera", {
     { .name = "TV in the menu", .value = menu_value, .step = menu_step }, { .name = "TV in songs", .value = song_value, .step = song_step } } };
@@ -224,7 +310,13 @@ static void hk_late(void *self, const BsMethod *method) {
     if (fresh && main) { g_self = self; g_scene = scene_of(self); g_time = 0; }
     if (!main || !camera || !g_on[g_scene]) { o_late(self, method); return; }
     const struct cam_config *c = &g_config[g_scene];
+    if (changed()) {
+        for (int i = 0; i < 2; i++) if (g_on[i]) tune(i);
+        if (camera == g_camera[g_scene]) look(camera, g_scene);
+    }
     if (fresh) tv(true, c->fps);
+    if (fresh && g_scene == SONG) find_players();
+    void *seen = g_scene == SONG && orb_on(&eyes) ? replayed() : NULL;
     float dt = ((float (*)(const BsMethod *))*(void *const *)m_delta)(m_delta);
     // Some maps carry the player away. The camera goes along, as Camera2 does with its MoveWithMap.
     void *root = g_scene == SONG ? player_root() : NULL;
@@ -235,9 +327,17 @@ static void hk_late(void *self, const BsMethod *method) {
         g_time += dt;
         if (s && s->sync && g_scene == SONG) g_time = bs_alive(g_song) ? BS_FIELD(float, g_song, f_song_time) : 0;
         at = cam_place(c, s, g_time);
+        if (c->face) {
+            struct vec pos = seen ? BS_FIELD(struct vec, seen, f_seen_pos) : BS_CODE(m_head_pos, struct vec, void *)(main, m_head_pos);
+            struct cam_quat rot = { 0, 0, 0, 1 };
+            if (root) cam_into(&base, &pos, &rot);
+            pos.y -= 0.3f;  // The body, too.
+            g_smooth.pos = fresh ? pos : vec_mix(g_smooth.pos, pos, cam_clamp(dt * 3, 0, 1));
+            at.rot = cam_look(at.pos, g_smooth.pos);
+        }
     } else {
-        struct vec pos = BS_CODE(m_head_pos, struct vec, void *)(main, m_head_pos);
-        struct cam_quat rot = BS_CODE(m_head_rot, struct cam_quat, void *)(main, m_head_rot);
+        struct vec pos = seen ? BS_FIELD(struct vec, seen, f_seen_pos) : BS_CODE(m_head_pos, struct vec, void *)(main, m_head_pos);
+        struct cam_quat rot = seen ? BS_FIELD(struct cam_quat, seen, f_seen_rot) : BS_CODE(m_head_rot, struct cam_quat, void *)(main, m_head_rot);
         if (root) cam_into(&base, &pos, &rot);  // Smooth is what the player does, not how the map moves them.
         if (root && root != g_root) cam_into(&base, &g_smooth.pos, &g_smooth.rot);
         g_root = root;
@@ -270,7 +370,8 @@ static bool start(void) {
 #define X(id, cls, name) ok &= (f_##id = bs_field(cls, name)) >= 0;
     FIELDS(X)
 #undef X
-    if (!ok) return false;
+    if (!ok || !(k_player = bs_class("PlayerTransforms"))) return false;
+    changed();
     if (!player_ready()) bs_log("the camera stays behind when a map moves the player");
     if (bs_folder(FOLDER)) {  // first time: files to start from
         bs_folder(FOLDER "/MovementScripts");
@@ -286,4 +387,4 @@ static bool start(void) {
     strcpy(bsmod_settings_v3.mark, BS_SETTINGS_MARK);
     return true;
 }
-ORB_MOD("TV Camera", start, NULL)
+ORB_MOD("TV Camera", start, &side.option, &height.option, &behind.option, &face, &turn.option, &tilt.option, &wide.option)

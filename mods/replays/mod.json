@@ -1,9 +1,9 @@
 {
   "name": "Replays",
   "author": "HyperNfs",
-  "version": "1.1.4",
-  "description": "Records every song you finish. A Replay button next to Play shows it again, through your eyes or from outside. Experimental: ask the PS4 to save a video to the Capture Gallery while you watch. Off by default; not yet verified on PS4.",
+  "version": "1.2.0",
+  "description": "Records every song you finish. A Replay button next to Play shows it again, from where you stood or from outside. Jump back and forth with the triggers, change the speed, and choose where you watch from. Experimental: ask the PS4 to save a video to the Capture Gallery while you watch. Off by default; not yet verified on PS4.",
   "license": "GPL-3.0-only",
   "origin": "",
-  "orbeats": "0.11.0"
+  "orbeats": "0.25.0"
 }

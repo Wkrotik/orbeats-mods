@@ -14,13 +14,16 @@ struct frame {
     float local[4];                // the head as the notes see it: position inside the play area, and its depth alone
 };
 struct replay {  // the start of a file; the frames follow
-    char mark[4];             // "BSR1"
+    char mark[4];             // REPLAY_MARK
     uint32_t frames;
     uint8_t modifiers[28];    // the game's GameplayModifiers as it is in memory
     float height, jump_duration, jump_offset;
     int32_t jump_type;
     uint8_t left_handed, auto_height, cleared, unused;
+    uint32_t score;           // "BSR1" files end before this one
 };
+#define REPLAY_MARK "BSR2"
+enum { REPLAY_OLD = 56 };
 
 // "level-1a2b3c4d-Standard-4": readable, safe as a file name, and different for every level.
 static void replay_name(char *out, size_t size, const uint16_t *level, int len, const char *characteristic, int difficulty) {
@@ -41,7 +44,7 @@ static void replay_name(char *out, size_t size, const uint16_t *level, int len, 
 }
 
 static const char *replay_wrong(const struct replay *r, const struct frame *f, size_t size) {
-    if (size < sizeof(*r) || memcmp(r->mark, "BSR1", 4)) return "not a replay of this version";
+    if (size < sizeof(*r) || memcmp(r->mark, REPLAY_MARK, 4)) return "not a replay of this version";
     if (r->frames < 2 || (size - sizeof(*r)) / sizeof(*f) != r->frames || (size - sizeof(*r)) % sizeof(*f)) return "cut off";
     // The game gets these as they are: energy type, obstacles and song speed are lists of a few choices, the rest are switches.
     // Each of the three has four bytes, of which only the first one is used.

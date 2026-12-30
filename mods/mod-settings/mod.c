@@ -103,7 +103,7 @@ static const struct bs_settings *g_mod[MAX_MODS];
 static int g_mods;
 
 static void add_mod(const struct bs_settings *mod) {
-    for (int i = 0; i < g_mods; i++) if (g_mod[i] == mod) return;
+    for (int i = 0; i < g_mods; i++) if (g_mod[i] == mod || (g_mod[i]->list[0].name && mod->list[0].value && g_mod[i]->list[0].value == mod->list[0].value)) return;  // OrBeats has put its rows and its options together.
     if (g_mods == MAX_MODS) { bs_log("NOT SHOWN %s: too many mods", mod->title); return; }
     int at = g_mods++;
     for (; at > 0 && strcmp(g_mod[at - 1]->title, mod->title) > 0; at--) g_mod[at] = g_mod[at - 1];

@@ -10,6 +10,12 @@ ORB_SWITCH(twelve, "12 hours, with AM and PM", false)
 ORB_SWITCH(seconds, "Seconds", false)
 ORB_CHOICE(place, "Place", 0, "Above", "On the floor")
 ORB_SWITCH(in_song, "Also in songs", true)
+ORB_COLOR(paint, "Color", 0xFFFFFF)
+ORB_NUMBER(big, "Size", 100, 40, 300, 10, 0, "%")
+ORB_NUMBER(side, "Move to the right", 0, -50, 50, 1, 1, " m")
+ORB_NUMBER(up, "Move up", 0, -30, 50, 1, 1, " m")
+ORB_NUMBER(away, "Move away", 0, -50, 50, 1, 1, " m")
+ORB_MORE(&big.option, &side.option, &up.option, &away.option)
 
 #define FIELDS(X) X(solo, "MainMenuViewController", "_soloButton") X(score, "ScoreUIController", "_scoreText")
 #define X(id, cls, name) static int f_##id;
@@ -48,7 +54,7 @@ static void describe(char *out, size_t size, int day, int played) {
 }
 
 // ---- One screen in the menu, which stays there, and one in each song.
-struct clock { struct screen screen; void *text; char said[64]; };
+struct clock { struct screen screen; void *text; char said[64]; int as[6]; };  // as: the options it was made with.
 static struct clock g_menu, g_song;
 static void *g_from[2];  // Texts of the game to copy.
 static void tick(struct clock *c, bool song) {
@@ -56,12 +62,18 @@ static void tick(struct clock *c, bool song) {
     const uint64_t now = sceKernelGetProcessTime() / 250000;  // Four times a second.
     if (now == last[song]) return;
     last[song] = now;
+    const int as[6] = { place.now, paint.now, big.option.now, side.option.now, up.option.now, away.option.now };
+    if (memcmp(as, c->as, sizeof(as))) remove_screen(&c->screen);
     if (!bs_alive(c->screen.go)) {
         if (!bs_alive(g_from[song])) return;
+        memcpy(c->as, as, sizeof(as));
         const bool floor = place.now;
         c->said[0] = 0;
-        c->screen = new_screen("Clock", floor ? (struct vec3){ 0, 0.05f, 1.3f } : song ? (struct vec3){ 0, 3.4f, 7 } : (struct vec3){ 0, 3.1f, 4.2f }, (struct vec3){ floor ? 60 : -10, 0, 0 }, song && !floor ? 0.04f : 0.02f, 100, 12);
+        struct vec3 at = floor ? (struct vec3){ 0, 0.05f, 1.3f } : song ? (struct vec3){ 0, 3.4f, 7 } : (struct vec3){ 0, 3.1f, 4.2f };
+        at.x += orb_number(&side), at.y += orb_number(&up), at.z += orb_number(&away);
+        c->screen = new_screen("Clock", at, (struct vec3){ floor ? 60 : -10, 0, 0 }, (song && !floor ? 0.04f : 0.02f) * orb_number(&big) / 100, 100, 12);
         c->text = new_text(g_from[song], c->screen.tr, "", 0, 0, 7, NULL);
+        CALL(text_color, void, (void *, struct rgba), c->text, (struct rgba){ orb_part(&paint, 0), orb_part(&paint, 1), orb_part(&paint, 2), 1 });
         BS_KEEP(c->screen), BS_KEEP(c->text);
     }
     char line[64];
@@ -94,4 +106,4 @@ static bool start(void) {
         && bs_hook("ScoreUIController", "Start", 0, (void *)hk_score, (void **)&o_score) && bs_hook("AudioTimeSyncController", "Update", 0, (void *)hk_update, (void **)&o_update)
         && bs_hook("AudioTimeSyncController", "Start", 0, (void *)hk_begin, (void **)&o_begin) && bs_hook("AudioTimeSyncController", "OnDestroy", 0, (void *)hk_end, (void **)&o_end);
 }
-ORB_MOD("Clock", start, &shows, &twelve, &seconds, &place, &in_song)
+ORB_MOD("Clock", start, &shows, &twelve, &seconds, &place, &in_song, &paint)

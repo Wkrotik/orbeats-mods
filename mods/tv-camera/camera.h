@@ -15,7 +15,7 @@ struct cam_quat { float x, y, z, w; };
 struct cam_pose { struct vec pos; struct cam_quat rot; float fov; };
 
 struct cam_config {
-    bool third, pivot, from_origin, script_in_menu, no_msaa;
+    bool third, pivot, from_origin, script_in_menu, no_msaa, face;  // face: turned to the player, wherever it is
     float fov, smooth_pos, smooth_rot;
     struct vec pos, rot;
     float limit[6][2];        // position x y z, rotation x y z: lowest and highest
@@ -241,6 +241,14 @@ static void cam_into(const struct cam_pose *base, struct vec *pos, struct cam_qu
 static struct cam_pose cam_from(const struct cam_pose *base, struct cam_pose at) {
     const struct vec p = quat_turn(base->rot, at.pos);
     return (struct cam_pose){ { p.x + base->pos.x, p.y + base->pos.y, p.z + base->pos.z }, quat_mul(base->rot, at.rot), at.fov };
+}
+
+// The way from `at` to `to`, as a turn without a roll.
+static struct cam_quat cam_look(struct vec at, struct vec to) {
+    const struct vec d = { to.x - at.x, to.y - at.y, to.z - at.z };
+    const float flat = sqrtf(d.x * d.x + d.z * d.z);
+    if (flat < 0.01f && fabsf(d.y) < 0.01f) return (struct cam_quat){ 0, 0, 0, 1 };
+    return quat_euler((struct vec){ -atan2f(d.y, flat) / CAM_RAD, atan2f(d.x, d.z) / CAM_RAD, 0 });
 }
 
 // Third person: a fixed place, or a movement script that starts from it or from the middle of the stage.

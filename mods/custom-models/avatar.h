@@ -37,6 +37,8 @@ static size_t (*il2cpp_field_get_offset)(void *);
 
 enum { DATA_ROOM = 512, TRIES = 3 };
 static bool g_avatar_works;
+static double g_avatar_asked;         // When. The game takes less than a second.
+static struct held g_avatar_lost[3];   // Loads that took too long. What still comes of them is thrown away.
 static struct held g_avatar_task, g_avatar_visual, g_avatar_pose, g_avatar_model;
 static char g_avatar_worn[DATA_ROOM];  // The clothes and colours that it shows.
 static size_t g_avatar_data;           // Their size, 0 when nothing is shown yet.
@@ -86,6 +88,8 @@ static void avatar_ask(void) {
     if (!task || thrown) { avatar_wrong("the game refused"); return; }
     hold(&g_avatar_task, task);
     hold(&g_avatar_model, model);
+    g_avatar_asked = (double)sceKernelGetProcessTime() / 1e6;
+    bs_log("asked the game for the avatar");
 }
 
 static int task_field(void *task, const char *name) {
@@ -93,14 +97,33 @@ static int task_field(void *task, const char *name) {
     return f ? (int)il2cpp_field_get_offset(f) : -1;
 }
 
+static void avatar_late(void) {
+    for (int i = 0; i < 3; i++) {
+        void *task = g_avatar_lost[i].obj;
+        if (!task) continue;
+        const int flags = task_field(task, "m_stateFlags"), result = task_field(task, "m_result"), state = flags < 0 || result < 0 ? 0x200000 : BS_FIELD(int, task, flags);
+        if (!(state & (0x200000 | 0x400000 | 0x1000000))) continue;
+        void *avatar = state & 0x1000000 ? BS_FIELD(void *, task, result) : NULL;
+        if (bs_alive(avatar)) CALL(obj_destroy, void, (void *), CALL(comp_go, void *, (void *), avatar));
+        hold(&g_avatar_lost[i], NULL);
+    }
+}
+
 // When the game has finished loading, the avatar becomes the character, or goes away when it isn't wanted any more.
 static void avatar_arrives(bool wanted) {
+    avatar_late();
     enum { FAILED = 0x200000 | 0x400000, DONE = 0x1000000 };  // Task.TASK_STATE_FAULTED, _CANCELED and _RAN_TO_COMPLETION
     void *task = g_avatar_task.obj;
     if (!task) return;
     const int flags = task_field(task, "m_stateFlags"), result = task_field(task, "m_result");
     const int state = flags < 0 || result < 0 ? FAILED : BS_FIELD(int, task, flags);
-    if (!(state & (FAILED | DONE))) return;
+    if (!(state & (FAILED | DONE))) {
+        if ((double)sceKernelGetProcessTime() / 1e6 - g_avatar_asked < 10) return;
+        bs_log("the avatar takes too long, asking again");
+        for (int i = 0; i < 3; i++) if (!g_avatar_lost[i].obj) { hold(&g_avatar_lost[i], task); break; }
+        hold(&g_avatar_task, NULL);  // avatar_draw() asks again, at most TRIES times in a scene.
+        return;
+    }
     void *avatar = state & DONE ? BS_FIELD(void *, task, result) : NULL;
     hold(&g_avatar_task, NULL);
     if (!(state & DONE)) { if (wanted) avatar_wrong("the game could not load it"); return; }

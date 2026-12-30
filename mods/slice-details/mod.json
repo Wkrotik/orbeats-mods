@@ -1,7 +1,7 @@
 {
   "name": "SliceDetails",
   "author": "ckosmic / OrBeats",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "description": "Shows where your cuts are off, in the pause menu and after a song: the average score for each place of the grid, and behind each place the average angle and distance to the middle for each direction.",
   "license": "GPL-3.0-only, with parts under MIT",
   "origin": "https://github.com/ckosmic/SliceDetails",

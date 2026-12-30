@@ -213,14 +213,14 @@ int main(void) {
     check_trail(0, rest, false);
     hk_disable(&trail[1], NULL);
     assert(disables == 1 && same(model[1].pose, rest));
-    analog.now = 1, left_spin.now = 3, right_spin.now = 5, pull.now = 1;
+    analog.now = 1, left_spin.option.now = 8, right_spin.option.now = 12, pull.option.now = 3;
     assert(rate(0, .5f) == -.25f && rate(1, 1) == 0);
     pressure[0] = .3f, pressure[1] = 0, tick();
     assert(hands[0].turns > .99f && hands[0].turns < 1);
-    pull.now = 2;
+    pull.option.now = 14;
     for (int i = 0; i < 10; i++) tick();
     assert(!hands[0].trail && same(model[0].pose, rest));
-    analog.now = left_spin.now = right_spin.now = pull.now = 0;
+    analog.now = 0, left_spin.option.now = right_spin.option.now = 16, pull.option.now = 8;
     pressure[0] = 0, pressure[1] = 1, trick.now = THROW;
     fly(rest), carried(rest);
     pressure[0] = 1, tick(), helper.focus = false, tick();

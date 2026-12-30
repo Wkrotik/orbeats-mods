@@ -1,7 +1,8 @@
 // For mods with texts and pictures that float in the room: a flat screen of your own, and pictures from pixels. Call bs_runtime_ready(), ui_ready() and screen_ready() first in start().
-// Pointers do not reach such a screen. For buttons, use a page of the game.
+// Pointers reach it after screen_pointer(), as they do on a FloatingScreen of BeatSaberMarkupLanguage. Without that it is only to look at.
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
+#include <math.h>
 #include "orbeats_ui.h"
 
 #pragma clang diagnostic push
@@ -24,6 +25,20 @@ static bool screen_ready(void) {
 }
 
 struct screen { void *go, *tr; };
+// Lets the laser of the menus point at the buttons on it. False when this game has no such part. Nothing in the room can be in its way.
+static bool screen_pointer(struct screen *s) {
+    BsClass *k = bs_class("VRUIControls.VRGraphicRaycaster"), *k_rays = bs_class("VRUIControls.PhysicsRaycasterWithCache");
+    BsMethod *m_new = bs_method("VRUIControls.PhysicsRaycasterWithCache", ".ctor", 0);
+    const int f_rays = bs_field("VRUIControls.VRGraphicRaycaster", "_physicsRaycaster"), f_mask = bs_field("VRUIControls.VRGraphicRaycaster", "_blockingMask");
+    if (!k || !k_rays || !m_new || f_rays < 0 || f_mask < 0) return false;
+    void *rays = il2cpp_object_new(k_rays);
+    BS_CODE(m_new, void, void *)(rays, m_new);
+    void *caster = CALL(go_add, void *, (void *, void *), s->go, type_object(k));
+    if (!caster) return false;
+    BS_SET(caster, f_rays, rays);
+    BS_FIELD(int, caster, f_mask) = 0;
+    return true;
+}
 static void remove_screen(struct screen *s) { if (bs_alive(s->go)) CALL(remove, void, (void *), s->go); *s = (struct screen){ 0 }; }
 // It goes away with the scene that is open now. `turn` is in degrees, `scale` is the size of one unit in meters.
 static struct screen new_screen(const char *name, struct vec3 at, struct vec3 turn, float scale, float w, float h) {
@@ -49,6 +64,31 @@ static void *new_text(void *from, void *parent, const char *text, float x, float
     CALL(font_size, void, (void *, float), tmp, size), CALL(text_align, void, (void *, int), tmp, 514);  // The middle
     CALL(text, void, (void *, void *), tmp, il2cpp_string_new(text));
     return tmp;
+}
+// ---- A page of your own: boxes, words and keys. `from` is any text of the game.
+static void *screen_box(void *parent, const char *name, void *sprite, struct rgba color, float x, float y, float w, float h, void **go) {
+    void *made, *image = new_image(parent, flat_material(), name, go ? go : (go = &made));
+    if (sprite) CALL(sprite, void, (void *, void *), image, sprite);
+    CALL(tint, void, (void *, struct rgba), image, color), put(CALL(go_tr, void *, (void *), *go), x, y, w, h);
+    return image;
+}
+static void *screen_words(void *from, void *parent, float x, float y, float size) { return new_text(from, parent, "", x, y, size, NULL); }
+static void *screen_key(void *from, void *parent, const char *name, float x, float y, float w, float h, void **label, float size) {  // Something to click on.
+    void *go;
+    screen_box(parent, name, white_picture(), (struct rgba){ 0.25f, 0.25f, 0.28f, 0.8f }, x, y, w, h, &go);
+    void *button = CALL(go_add, void *, (void *, void *), go, type_object(k_button));
+    *label = screen_words(from, CALL(go_tr, void *, (void *), go), 0, 0, size);
+    return button;
+}
+// Beside a menu that stands anywhere, and turned to who looks at it. `x` in meters to the right, or below 0 to the left.
+static void screen_beside(struct screen *s, void *menu, float x, float y) {
+    static BsMethod *m_tr_where, *m_tr_turned;
+    if (!m_tr_where) m_tr_where = bs_method("UnityEngine.Transform", "get_position", 0), m_tr_turned = bs_method("UnityEngine.Transform", "get_eulerAngles", 0);
+    if (!m_tr_where || !m_tr_turned) return;
+    const struct vec3 middle = CALL(tr_where, struct vec3, (void *), menu), turn = CALL(tr_turned, struct vec3, (void *), menu);
+    const float way = turn.y * 0.01745329f, z = -0.6f;
+    CALL(tr_at, void, (void *, struct vec3), s->tr, (struct vec3){ middle.x + x * cosf(way) + z * sinf(way), middle.y + y, middle.z - x * sinf(way) + z * cosf(way) });
+    CALL(tr_turn, void, (void *, struct vec3), s->tr, (struct vec3){ 0, turn.y + (x < 0 ? -40 : 40), 0 });
 }
 static bool picture_from_pixels(struct picture *p, const uint32_t *abgr, int w, int h) {  // The lowest row first.
     void *texture = il2cpp_object_new(k_texture), *pixels = il2cpp_array_new(k_pixel, (uintptr_t)(w * h));

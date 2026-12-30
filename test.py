@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-NEEDS_GAME = {"beat-together", "steady-frame-rate", "cover-expander", "custom-sounds", "slice-details", "song-chart-visualizer", "anti-vertigo", "clock", "quick-restart", "nightcore", "hide-packs", "score-percentage", "playlist-manager", "better-song-list", "smoothed-controller", "hit-score-visualizer", "recently-played", "songcore", "mod-settings", "custom-models", "hitsound-tweaqs", "practice-tweaqs", "bomb-qolorer", "developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "bail-out", "counters", "trick-saber", "unicode", "song-downloader"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
+NEEDS_GAME = {"beat-together", "steady-frame-rate", "cover-expander", "custom-sounds", "slice-details", "song-chart-visualizer", "anti-vertigo", "clock", "quick-restart", "nightcore", "hide-packs", "score-percentage", "playlist-manager", "better-song-list", "smoothed-controller", "hit-score-visualizer", "recently-played", "songcore", "mod-settings", "custom-models", "hitsound-tweaqs", "practice-tweaqs", "bomb-qolorer", "developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "counters", "trick-saber", "unicode", "song-downloader"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
 MAP_MODS = {"noodle-extensions", "chroma", "mapping-extensions"}  # These find the game's functions themselves, so they are started on their own.
 PLUGIN = Path(os.environ.get("ORBEATS", ROOT.parent / "Orbeats")) / "plugin"
 
@@ -73,6 +73,7 @@ UNKEPT = {
     "better-song-list": {"g_key": "used at once", "g_spare": "used at once"},
     "clock": {"g_menu": "by its parts", "g_song": "by its parts"},
     "custom-sounds": {"g_sound": "a handle for each clip"},
+    "counters": {"k_map": "a class"},
     "developer-tools": {"g_hand": "a handle for each"},
     "intro-skip": {"k_map": "a class", "k_note": "a class", "first": "only compared", "second": "only compared"},
     "leaderboards": {"g_view": "a handle of its own", "made": "a handle for each"},
@@ -83,7 +84,7 @@ UNKEPT = {
     "smoothed-controller": {"g_seen": "only compared"},
     "songcore": {"g_entry": "pictures that stay", "spare": "pictures that stay", "g_extra_mode": "hold()"},
     "unicode": {"g_font": "kept as g_asset"},
-    "tv-camera": {"g_self": "only compared", "g_root": "only compared", "g_song": "a handle of its own", "g_menu": "a handle of its own"},
+    "tv-camera": {"g_camera": "only compared", "g_self": "only compared", "g_root": "only compared", "g_song": "a handle of its own", "g_menu": "a handle of its own"},
     "song-downloader": {"g_shown": "only compared"},
 }
 

@@ -1,9 +1,0 @@
-{
-  "name": "Bail Out",
-  "author": "OrBeats, after BailOutMode by Zingabopp",
-  "version": "1.0.0",
-  "description": "Keep playing when your energy runs out. The song still counts as failed at the end, so no score is saved that you did not earn.",
-  "license": "GPL-3.0-only",
-  "origin": "https://github.com/Zingabopp/BailOutMode",
-  "orbeats": "0.10.0"
-}

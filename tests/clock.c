@@ -16,8 +16,11 @@ static char said[100];
 static int written;
 static void set_text(void *label, void *text) { assert(label), written++, snprintf(said, sizeof(said), "%s", game_text(text)); }
 static const char *text_at(int hour, int minute, int second, int played) { static char out[64]; describe(out, sizeof(out), hour * 3600 + minute * 60 + second, played); return out; }
+static struct rgba colored;
+static void set_color(void *label, struct rgba c) { assert(label), colored = c; }
 int main(void) {
     orb = &game_api, game_menus(), module_symbol = symbol;
+    DEF("TMPro.TMP_Text", "set_color", 1, set_color);
     DEF("TMPro.TMP_Text", "set_text", 1, set_text);
     assert(time_of_day() == -1 && !strcmp(text_at(0, 0, -1, 0), ""));
     old = true, assert(start() && !rtc_now && time_of_day() == 13 * 3600 + 60), memset(game_hooks, 0, sizeof(game_hooks));
@@ -40,6 +43,8 @@ int main(void) {
     SONG(5000000), assert(!g_song.screen.go);
     ORB_FIELD(void *, score, f_score) = game_new("text"), GAME("ScoreUIController", "Start", (void *, void *), score, NULL), SONG(6000000), assert(g_song.screen.go && !strcmp(said, "00:07"));
     GAME("AudioTimeSyncController", "OnDestroy", (void *, void *), song, NULL), FRAME(7000000), assert(!strcmp(g_menu.said, "00:07"));
+    void *const old_place = g_song.screen.go;
+    side.option.now += 5, paint.now = 0xFF0000, SONG(7500000), assert(g_song.screen.go && g_song.screen.go != old_place && colored.g == 0 && colored.r == 1);  // Moved while it is there.
     in_song.now = 0, GAME("ScoreUIController", "Start", (void *, void *), score, NULL), SONG(8000000), assert(!g_song.screen.go);
     puts("texts, menu and songs: all good");
 }

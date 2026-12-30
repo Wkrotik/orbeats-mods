@@ -25,8 +25,33 @@ static void rows(void) {
     assert(!row[2].name && sizeof(bsmod_settings_v3.list) / sizeof(*row) == 3);
 }
 
+// The options move the two views of the mod, and leave your own files alone.
+static void options(void) {
+    static struct json_reader reader;
+    assert(!cam_load(&g_file[SONG], &reader, strcpy(buf, cam_default_third)));
+    strcpy(g_pick[SONG].now, ORB_THIRD_PERSON), assert(changed() && !changed()), tune(SONG);
+    const struct cam_config *t = &g_config[SONG], *f = &g_file[SONG];
+    assert(t->third && !t->hide && t->keep == ~0u && t->fps == 30);  // At first it is the camera of the file.
+    NEAR(t->pos.x, f->pos.x); NEAR(t->pos.y, f->pos.y); NEAR(t->pos.z, f->pos.z); NEAR(t->rot.x, f->rot.x); NEAR(t->rot.y, f->rot.y); NEAR(t->fov, f->fov);
+    side.option.now = 0, walls.now = 2, interface.now = 0, face.now = 1, assert(changed()), tune(SONG);
+    NEAR(t->pos.x, -5); assert(t->face && t->hide == (1u << 11 | 1u << 25 | 1u << 5));
+    assert(!cam_load(&g_file[MENU], &reader, strcpy(buf, cam_default)));
+    strcpy(g_pick[MENU].now, ORB_FIRST_PERSON), tune(MENU), t = &g_config[MENU], f = &g_file[MENU];
+    NEAR(t->smooth_pos, f->smooth_pos); NEAR(t->smooth_rot, f->smooth_rot); NEAR(t->fov, f->fov); assert(!t->third && !t->face && t->pivot && !t->limit[5][0] && !t->limit[5][1] && !t->pos.z);
+    level.now = 0, back.option.now = 20, tune(MENU), assert(isinf(t->limit[5][0]) && t->pos.z == -2);
+    strcpy(g_pick[MENU].now, "Mine"), tune(MENU), assert(!memcmp(t, f, sizeof(*t)));
+    // It looks at the player from every side.
+    for (int i = 0; i < 360; i += 15) {
+        const struct vec at = { 3 * sinf((float)i * CAM_RAD), 2.5f, 3 * cosf((float)i * CAM_RAD) }, to = { 0, 1.5f, 0 }, way = quat_turn(cam_look(at, to), (struct vec){ 0, 0, 1 });
+        const float far = sqrtf(10);
+        NEAR(way.x, -at.x / far); NEAR(way.y, -1 / far); NEAR(way.z, -at.z / far);
+        NEAR(euler_of(cam_look(at, to)).z, 0);
+    }
+    assert(cam_look((struct vec){ 1, 1, 1 }, (struct vec){ 1, 1, 1 }).w == 1);
+}
+
 int main(void) {
-    rows();
+    rows(), options();
     const struct vec ahead = { 0, 0, 1 };
     // Unity: 90 degrees about y turns forward to the right, about x turns it down; the order is z, x, y.
     VEC(quat_turn(quat_euler((struct vec){ 0, 90, 0 }), ahead), 1, 0, 0);

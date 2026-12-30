@@ -2,7 +2,7 @@
 // After SliceDetails by ckosmic (MIT, LICENSE.upstream), 9944696e6ed291a36ba431c00f6e72365a8f2c78: SliceRecorder.cs, Data/Tile.cs and UI/. Arcs and chains have other limits, so
 // here they do not count for the scores, and what a hint shows on the PC is written below each note. SPDX-License-Identifier: GPL-3.0-only
 #include <math.h>
-#include "orbeats_ui.h"
+#include "orbeats_screen.h"
 
 ORB_SWITCH(in_pause, "In the pause menu", true)
 ORB_SWITCH(in_results, "After a song", true)
@@ -25,14 +25,13 @@ static const uint8_t note_png[] = {
     X(note, "NoteCutInfo", "noteData") X(point, "NoteCutInfo", "cutPoint") X(normal, "NoteCutInfo", "cutNormal") X(distance, "NoteCutInfo", "cutDistanceToCenter") X(middle, "NoteCutInfo", "notePosition") \
     X(color, "NoteData", "<colorType>k__BackingField") X(way, "NoteData", "<cutDirection>k__BackingField") X(line, "NoteData", "<lineIndex>k__BackingField") X(layer, "NoteData", "<noteLineLayer>k__BackingField") \
     X(pause_bar, "PauseMenuManager", "_levelBar") X(pause_text, "PauseMenuManager", "_backButtonText") X(results_text, "ResultsViewController", "_scoreText")
-#define METHODS(X) X(most, "CutScoreBuffer", "get_maxPossibleCutScore", 0) X(ignore, "UnityEngine.UI.LayoutElement", "set_ignoreLayout", 1) X(turn, "UnityEngine.Transform", "set_localEulerAngles", 1) X(font_size, "TMPro.TMP_Text", "set_fontSize", 1)
+#define METHODS(X) X(most, "CutScoreBuffer", "get_maxPossibleCutScore", 0) X(turn, "UnityEngine.Transform", "set_localEulerAngles", 1)
 #define X(id, cls, name) static int f_##id;
 FIELDS(X)
 #undef X
 #define X(id, cls, name, argc) static BsMethod *m_##id;
 METHODS(X)
 #undef X
-static BsClass *k_layout;
 
 // ---- What was cut
 enum { PLACES = 12, WAYS = 9, KINDS = 2 * WAYS, HEADER = 0x10 };  // Fields of a struct are counted as if it were an object.
@@ -71,33 +70,17 @@ static void hk_scored(void *self, void *swing, BsMethod *method) {
 // ---- The page: 4 x 3 places, and behind each of them its notes.
 struct view { void *go, *note, *arrow, *line, *text; };
 static struct {
-    void *parent, *go, *tr, *text, *grid, *notes, *reset, *back;
+    struct screen screen;
+    void *owner, *go, *tr, *text, *grid, *notes, *reset, *back;
     struct { void *button, *label; } place[PLACES];
     struct view view[KINDS];
     int open;  // The place whose notes are shown, or -1.
 } g_page;
 static struct picture g_note, g_arrow, g_dot;
-static void *box(void *parent, const char *name, void *sprite, struct rgba color, float x, float y, float w, float h, void **go) {
-    void *made, *image = new_image(parent, flat_material(), name, go ? go : (go = &made));
-    if (sprite) CALL(sprite, void, (void *, void *), image, sprite);
-    CALL(tint, void, (void *, struct rgba), image, color), put(CALL(go_tr, void *, (void *), *go), x, y, w, h);
-    return image;
-}
-static void *words(void *parent, float x, float y, float size) {
-    void *go, *tr = copy_of(g_page.text, parent, &go), *tmp = within(tr, k_tmp);
-    put(tr, x, y, 20, size * 1.4f), CALL(tr_scale, void, (void *, const struct vec3 *), tr, &(struct vec3){ 1, 1, 1 });
-    CALL(text_rich, void, (void *, bool), tmp, true), CALL(text_wrap, void, (void *, bool), tmp, false), CALL(text_cut, void, (void *, int), tmp, 0), CALL(text_fit, void, (void *, bool), tmp, false);
-    CALL(font_size, void, (void *, float), tmp, size), CALL(text_align, void, (void *, int), tmp, 514);  // The middle
-    return tmp;
-}
+#define box screen_box
+#define words(parent, x, y, size) screen_words(g_page.text, parent, x, y, size)
+#define key(parent, name, x, y, w, h, label, size) screen_key(g_page.text, parent, name, x, y, w, h, label, size)
 static void say(void *tmp, const char *what) { CALL(text, void, (void *, void *), tmp, il2cpp_string_new(what)); }
-static void *key(void *parent, const char *name, float x, float y, float w, float h, void **label, float size) {  // Something to click on.
-    void *go;
-    box(parent, name, white_picture(), (struct rgba){ 0.25f, 0.25f, 0.28f, 0.8f }, x, y, w, h, &go);
-    void *button = CALL(go_add, void *, (void *, void *), go, type_object(k_button));
-    *label = words(CALL(go_tr, void *, (void *), go), 0, 0, size);
-    return button;
-}
 static void show_places(void) {
     for (int p = 0; p < PLACES; p++) {
         int notes = 0, scores = 0;
@@ -148,14 +131,15 @@ static void open_place(int p) {  // -1: all places.
     if (p < 0) show_places(); else show_notes(p);
     activate(g_page.grid, p < 0), activate(g_page.notes, p >= 0);
 }
-static void show(void *parent, void *text, float x, float y, bool paused) {
-    if (!bs_alive(parent) || !bs_alive(text)) return;
-    if (g_page.parent != parent || !bs_alive(g_page.go)) {
+// On a screen of its own, as in the original. On the game's screens only what is near the middle can be pressed (seen on a PS4 on 2026-12-30).
+static void show(void *owner, void *text, struct vec3 at, struct vec3 turn, bool paused) {
+    if (!bs_alive(owner) || !bs_alive(text)) return;
+    if (g_page.owner != owner || !bs_alive(g_page.go) || !bs_alive(g_page.screen.go)) {
         void *label;
-        memset(&g_page, 0, sizeof(g_page)), g_page.parent = parent, g_page.text = text;
-        box(parent, "SliceDetails", white_picture(), (struct rgba){ 0, 0, 0, 0.55f }, x, y, 72, 52, &g_page.go);
-        void *own = CALL(go_add, void *, (void *, void *), g_page.go, type_object(k_layout));
-        CALL(ignore, void, (void *, bool), own, true);  // The game may arrange what is there.
+        remove_screen(&g_page.screen), memset(&g_page, 0, sizeof(g_page)), g_page.owner = owner, g_page.text = text;
+        g_page.screen = new_screen("SliceDetailsScreen", at, turn, 0.02f, 72, 52);
+        if (!screen_pointer(&g_page.screen)) bs_log("NOT FOUND what the pointers need, the places can't be opened");
+        box(g_page.screen.tr, "SliceDetails", white_picture(), (struct rgba){ 0, 0, 0, 0.55f }, 0, 0, 72, 52, &g_page.go);
         g_page.tr = CALL(go_tr, void *, (void *), g_page.go);
         box(g_page.tr, "Places", NULL, (struct rgba){ 0 }, 0, 0, 1, 1, &g_page.grid), box(g_page.tr, "Notes", NULL, (struct rgba){ 0 }, 0, 0, 1, 1, &g_page.notes);
         void *grid = CALL(go_tr, void *, (void *), g_page.grid);
@@ -163,18 +147,26 @@ static void show(void *parent, void *text, float x, float y, bool paused) {
         if (paused) g_page.reset = key(grid, "Reset", 0, -22, 20, 5, &label, 3), say(label, "Reset");
         g_page.back = key(CALL(go_tr, void *, (void *), g_page.notes), "Back", 0, -22, 20, 5, &label, 3), say(label, "Back");
     }
-    BS_KEEP(g_page), activate(g_page.go, true), open_place(-1);
+    CALL(tr_at, void, (void *, struct vec3), g_page.screen.tr, at), CALL(tr_turn, void, (void *, struct vec3), g_page.screen.tr, turn);
+    BS_KEEP(g_page), activate(g_page.screen.go, true), open_place(-1);
 }
+static void hide(void) { activate(g_page.screen.go, false); }
 static void (*o_pause)(void *, BsMethod *), (*o_results)(void *, bool, bool, bool, BsMethod *), (*o_click)(void *, void *, BsMethod *);
 static void hk_pause(void *self, BsMethod *method) {
     o_pause(self, method);
     void *bar = BS_FIELD(void *, self, f_pause_bar);
-    if (orb_on(&in_pause) && bs_alive(bar)) show(CALL(comp_tr, void *, (void *), bar), BS_FIELD(void *, self, f_pause_text), -95, -10, true);
+    if (!orb_on(&in_pause) || !bs_alive(bar)) return;
+    const struct vec3 none = { 0, 0, 0 };
+    show(self, BS_FIELD(void *, self, f_pause_text), none, none, true);
+    screen_beside(&g_page.screen, CALL(comp_tr, void *, (void *), bar), -1.9f, -0.2f);  // Wherever a map has moved the menu.
 }
 static void hk_results(void *self, bool first, bool added, bool enabling, BsMethod *method) {
     o_results(self, first, added, enabling, method);
-    if (orb_on(&in_results)) show(CALL(comp_tr, void *, (void *), self), BS_FIELD(void *, self, f_results_text), -110, 0, false);
+    if (orb_on(&in_results)) show(self, BS_FIELD(void *, self, f_results_text), (struct vec3){ -3.25f, 3.25f, 1.75f }, (struct vec3){ 340, 292, 0 }, false);
 }
+static void (*o_leave)(void *, bool, bool, BsMethod *), (*o_resume)(void *, BsMethod *);
+static void hk_leave(void *self, bool removed, bool disabling, BsMethod *method) { hide(), o_leave(self, removed, disabling, method); }
+static void hk_resume(void *self, BsMethod *method) { hide(), o_resume(self, method); }
 static void hk_click(void *self, void *event, BsMethod *method) {
     o_click(self, event, method);
     if (!self || !bs_alive(g_page.go)) return;
@@ -184,7 +176,7 @@ static void hk_click(void *self, void *event, BsMethod *method) {
 }
 
 static bool start(void) {
-    bool ok = bs_runtime_ready() && ui_ready() && (k_layout = bs_class("UnityEngine.UI.LayoutElement"));
+    bool ok = bs_runtime_ready() && ui_ready() && screen_ready();
 #define X(id, cls, name) ok = ok && (f_##id = bs_field(cls, name)) >= 0;
     FIELDS(X)
 #undef X
@@ -193,6 +185,7 @@ static bool start(void) {
 #undef X
     return ok && bs_hook("GameplayCoreInstaller", "InstallBindings", 0, (void *)hk_install, (void **)&o_install) && bs_hook("CutScoreBuffer", "HandleSaberSwingRatingCounterDidFinish", 1, (void *)hk_scored, (void **)&o_scored)
         && bs_hook("PauseMenuManager", "ShowMenu", 0, (void *)hk_pause, (void **)&o_pause) && bs_hook("ResultsViewController", "DidActivate", 3, (void *)hk_results, (void **)&o_results)
+        && bs_hook("ResultsViewController", "DidDeactivate", 2, (void *)hk_leave, (void **)&o_leave) && bs_hook("PauseMenuManager", "StartResumeAnimation", 0, (void *)hk_resume, (void **)&o_resume)
         && bs_hook("UnityEngine.UI.Button", "OnPointerClick", 1, (void *)hk_click, (void **)&o_click);
 }
 ORB_MOD("SliceDetails", start, &in_pause, &in_results, &counts)

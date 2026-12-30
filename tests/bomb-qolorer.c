@@ -21,7 +21,7 @@ static bool has(void *self, int p, BsMethod *m) { return true; }
 static int instance(void *self, BsMethod *m) { return -42; }
 static void get(void *self, int p, struct color *out, BsMethod *m) { *out = colors[p]; }
 static void put(void *self, int p, struct color *in, BsMethod *m) { colors[p] = *in; ++writes; }
-static void spawn(int value) { tint.now = value; init(&obj, &array, &colors, NULL); }
+static void spawn(int value) { colored.now = value != 0; if (value) own.now = value; init(&obj, &array, &colors, NULL); }
 int main(void) {
 #define BIND(name, fn) static void *code_##name = (void *)fn; m_##name = &code_##name
     BIND(property, property); BIND(renderer, child); BIND(materials, materials); BIND(has, has);
@@ -30,13 +30,13 @@ int main(void) {
     il2cpp_class_get_type = il2cpp_type_get_object = identity;
     renderer = obj.alive = array.items[1] = &obj; original = base;
     array.length = 3; colors[0].r = .1f; colors[1].r = .2f;
-    spawn(0); spawn(-1); spawn(6); assert(calls == 3 && !reads);
-    spawn(1); assert(writes == 2 && colors[0].r == palette[1].r && colors[1].g == palette[1].g);
-    spawn(2); assert(writes == 4 && colors[0].r == palette[2].r);
-    own.now = 0x336699; spawn(5); assert(writes == 6 && colors[0].r == .2f && colors[0].g == .4f && colors[0].b == .6f && colors[0].a == 1);
-    own.now = 0xFFFFFF; spawn(5); assert(writes == 8 && colors[1].b == 1);  // Changed between two songs.
+    assert(colored.now); spawn(0); assert(calls == 1 && !reads);
+    spawn(0xFF6600); assert(writes == 2 && colors[0].r == 1 && colors[1].g == .4f);
+    spawn(0x00FF00); assert(writes == 4 && colors[0].r == 0 && colors[0].g == 1);
+    spawn(0x336699); assert(writes == 6 && colors[0].r == .2f && colors[0].g == .4f && colors[0].b == .6f && colors[0].a == 1);
+    spawn(0xFFFFFF); assert(writes == 8 && colors[1].b == 1);  // Changed between two songs.
     colors[1].r = .6f;
     spawn(0); assert(writes == 9 && colors[0].r == .1f && colors[1].r == .6f);
     array.length = 33; spawn(3); obj.alive = NULL; spawn(4);
-    assert(calls == 10 && writes == 9);
+    assert(calls == 8 && writes == 9);
 }

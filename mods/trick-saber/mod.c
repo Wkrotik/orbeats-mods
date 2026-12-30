@@ -10,16 +10,17 @@ ORB_CHOICE(trick, "PS Move trigger (experimental)", OFF, "Off", "Spin", "Throw a
 
 // PC TrickSaber SpinTrick (Toni Macaroni, MIT): signed rate and cubic input.
 // Independent hand rates like Quest Lite, expressed in turns per second on PS4.
-#define RATES "Normal", "Half", "Fast", "Reverse", "Reverse fast", "Disabled"
-ORB_CHOICE(left_spin, "Left spin", 0, RATES)
-ORB_CHOICE(right_spin, "Right spin", 0, RATES)
+ORB_NUMBER(left_spin, "Left: turns a second", 20, -60, 60, 5, 1, "")
+ORB_NUMBER(right_spin, "Right: turns a second", 20, -60, 60, 5, 1, "")
 ORB_SWITCH(analog, "Spin speed follows pressure", false)
-ORB_CHOICE(pull, "Trigger threshold", 0, "50%", "25%", "80%")
-static float threshold(void) { return pull.now == 1 ? .25f : pull.now == 2 ? .8f : .5f; }
+ORB_NUMBER(pull, "Trigger counts from", 50, 10, 90, 5, 0, "%")
+ORB_NUMBER(out_speed, "Throw: speed", 100, 20, 400, 10, 0, "%")
+ORB_NUMBER(back_speed, "Throw: speed of the way back", 100, 20, 400, 10, 0, "%")
+ORB_NUMBER(out_turn, "Throw: spinning", 100, 0, 400, 10, 0, "%")
+ORB_MORE(&out_speed.option, &back_speed.option, &out_turn.option)
+static float threshold(void) { return orb_number(&pull) / 100; }
 static float rate(int side, float value) {
-    const float rates[] = {2, 1, 3, -2, -3, 0};
-    unsigned setting = side ? right_spin.now : left_spin.now;
-    float speed = setting < 6 ? rates[setting] : 0;
+    const float speed = orb_number(side ? &right_spin : &left_spin);
     return analog.now ? speed * value * value * value : speed;
 }
 #define METHODS(X) \
@@ -152,14 +153,15 @@ static void watch(void *manager, bool usable) {
 static void throw_start(struct hand *h, int side, struct pose hand) {
     struct vec3 v = {0};
     for (int i = 0; i < SPEEDS; i++) v.x += g_move[side].speed[i].x / SPEEDS, v.y += g_move[side].speed[i].y / SPEEDS, v.z += g_move[side].speed[i].z / SPEEDS;
-    h->leg = OUT, h->fly = hand, h->speed = (struct vec3){ 3 * v.x, 3 * v.y, 3 * v.z };
+    const float push = orb_number(&out_speed) / 100;
+    h->leg = OUT, h->fly = hand, h->speed = (struct vec3){ 3 * v.x * push, 3 * v.y * push, 3 * v.z * push };
     // The original pushes once with 150 times the speed, for one of 90 steps per second. Quest Lite has a slowest turn: half of one per second.
     const float turn = fmaxf(sqrtf(v.x*v.x + v.y*v.y + v.z*v.z) * 150 / 90 / 6.2831853f, .5f);
-    h->rate = g_move[side].over > 0 ? turn : -turn;
+    h->rate = (g_move[side].over > 0 ? turn : -turn) * orb_number(&out_turn) / 100;
 }
 // One frame of a throw. `hand` is where the saber would be in the hand. False: it is there again.
 static bool throw_step(struct hand *h, struct pose hand, float dt, bool held, struct pose *shown) {
-    if (h->leg == OUT && !held) h->leg = BACK, h->rate += (h->rate < 0 ? -10 : 10) / 6.2831853f;
+    if (h->leg == OUT && !held) h->leg = BACK, h->rate += (h->rate < 0 ? -10 : 10) / 6.2831853f * orb_number(&out_turn) / 100;
     struct vec3 *p = &h->fly.p, way = { hand.p.x - p->x, hand.p.y - p->y, hand.p.z - p->z };
     const float far = sqrtf(way.x*way.x + way.y*way.y + way.z*way.z);
     if (h->leg == BACK && far < 1) {  // The original lets go of the flight 30 cm before the hand, with a jump. This turns it into the hand instead.
@@ -178,7 +180,7 @@ static bool throw_step(struct hand *h, struct pose hand, float dt, bool held, st
         return true;
     }
     if (h->leg == BACK) {
-        const float step = fminf(fminf(10 * far, 200) * dt, far) / far;
+        const float step = fminf(fminf(10 * far, 200) * dt * orb_number(&back_speed) / 100, far) / far;
         p->x += way.x * step, p->y += way.y * step, p->z += way.z * step;
     } else if (far < 60) p->x += h->speed.x * dt, p->y += h->speed.y * dt, p->z += h->speed.z * dt;
     h->turns += h->rate * dt, h->turns -= floorf(h->turns);
@@ -389,4 +391,4 @@ static bool start(void) {
     if (!player_ready()) bs_log("a thrown saber stays behind when a map moves the player");
     return install_hooks();
 }
-ORB_MOD("TrickSaber", start, &trick, &left_spin, &right_spin, &analog, &pull)
+ORB_MOD("TrickSaber", start, &trick, &left_spin.option, &right_spin.option, &analog, &pull.option)

@@ -122,14 +122,25 @@ static void files(void) {
     strcpy(g_name, "song");
     char path[192];
     path_of(path, sizeof(path), g_name);
-    struct replay header = { .mark = { 'B', 'S', 'R', '1' }, .frames = 2 };
+    struct replay header = { .mark = { 'B', 'S', 'R', '2' }, .frames = 2, .score = 77 };
     const struct pose pose = { .q = { 0, 0, 0, 1 } };
     struct frame frames[2] = { { .head = pose, .saber = { pose, pose } }, { .t = 1, .head = pose, .saber = { pose, pose } } };
     int fd = bs_create(path);
     assert(fd >= 0 && transfer(write_step, fd, &header, sizeof(header)) && !load());
-    assert(transfer(write_step, fd, frames, sizeof(frames)) && load());
+    assert(transfer(write_step, fd, frames, sizeof(frames)) && load() && g_info.score == 77);
     assert(write(fd, "!", 1) == 1 && !load());
     close(fd);
+    memcpy(header.mark, "BSR1", 4), fd = bs_create(path);  // A file of an older version, which had no score.
+    assert(fd >= 0 && transfer(write_step, fd, &header, REPLAY_OLD) && transfer(write_step, fd, frames, sizeof(frames)) && load());
+    assert(!g_info.score && !memcmp(g_info.mark, REPLAY_MARK, 4) && g_info.frames == 2);
+    close(fd);
+    // Which of two plays stays.
+    static const struct { int which, passed, score; bool kept; } play[] = { { 0, 1, 50, true }, { 0, 1, 40, true }, { 1, 1, 30, false }, { 1, 1, 60, true }, { 1, 0, 90, false }, { 0, 0, 90, false } };
+    for (size_t i = 0; i < sizeof(play) / sizeof(*play); i++) {
+        which.now = play[i].which, save(play[i].passed, (uint32_t)play[i].score);
+        assert(read_info(g_name, &header) && (header.score == (uint32_t)play[i].score) == play[i].kept && header.cleared == 1);
+    }
+    which.now = 0;
     assert(!sceKernelMunmap(g_frames, BUFFER));
     g_frames = NULL;
 }

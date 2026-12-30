@@ -1,12 +1,13 @@
 // The replay format and playback, checked without a PS4.
 #include "../mods/replays/replay.h"
 #include <assert.h>
+#include <stddef.h>
 
 static bool near(float a, float b) { return fabsf(a - b) < 1e-4f; }
 
 int main(void) {
-    assert(sizeof(struct replay) == 56 && sizeof(struct frame) == 104);
-    static struct { struct replay r; struct frame f[10]; } file = { .r = { .mark = { 'B', 'S', 'R', '1' }, .frames = 10 } };
+    assert(sizeof(struct replay) == 60 && offsetof(struct replay, score) == REPLAY_OLD && sizeof(struct frame) == 104);
+    static struct { struct replay r; struct frame f[10]; } file = { .r = { .mark = { 'B', 'S', 'R', '2' }, .frames = 10 } };
     for (int i = 0; i < 10; i++) {
         float half = i * 0.1f;  // turns around y
         struct pose p = { { (float)i, 0, 0 }, { 0, sinf(half), 0, cosf(half) } };

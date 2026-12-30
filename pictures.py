@@ -43,7 +43,6 @@ SHAPES = {
     "trick-saber": f'<path d="M146 262a111 111 0 0 1 194-80l22 30m0-63v63h-63M366 250a111 111 0 0 1-194 80l-22-30m0 63v-63h63" {LINE} stroke="{INK}"/><path d="M324 124L213 338" {LINE} stroke="{BLUE}"/><path d="M213 338l-23 44" {LINE} stroke="{RED}"/>',
     "saber-offset": f'<path d="M168 372L330 150" {LINE} stroke="{BLUE}"/><path d="M168 372l30-41" stroke-width="44" fill="none" stroke-linecap="round" stroke="{INK}"/><path d="M300 330h96M348 282v96" {LINE} stroke="{INK}"/>',
     "intro-skip": f'<path d="M140 176l84 80-84 80zM246 176l84 80-84 80z" fill="{INK}"/><path d="M372 170v172" {LINE} stroke="{BLUE}"/>',
-    "bail-out": f'<circle cx="256" cy="256" r="118" {LINE} stroke="{INK}"/><circle cx="256" cy="256" r="48" {LINE} stroke="{RED}"/><path d="M173 173l49 49M290 290l49 49M339 173l-49 49M222 290l-49 49" {LINE} stroke="{INK}"/>',
     "counters": f'<rect x="126" y="150" width="260" height="212" rx="26" {LINE} stroke="{INK}"/><path d="M180 312v-40M232 312v-76M284 312v-54M336 312v-108" {LINE} stroke="{BLUE}"/>',
     "noodle-extensions": f'<path d="M128 330c50-150 90 60 140-60s70-110 116-40" {LINE} stroke="{BLUE}"/><rect x="146" y="150" width="88" height="88" rx="18" fill="{RED}" transform="rotate(-22 190 194)"/>',
     "mapping-extensions": f'<path d="M132 132v248h248" {LINE} stroke="{INK}"/><path d="M206 206h26M290 206h26M206 290h26" {LINE} stroke="{DIM}"/><rect x="290" y="290" width="76" height="76" rx="16" fill="{RED}"/>'
