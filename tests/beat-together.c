@@ -171,19 +171,13 @@ static void kind(void *self, int k) { assert(self), kind_now = k; }
 static void trust(void *self) { assert(self), trusted++; }
 static void notify(void *self) { assert(self), notified++; }
 static void connect_now(void *self) { connected_ssl = AT(self, "IgnoranceCore.IgnoranceClient", "UseSsl", bool) + 2 * AT(self, "IgnoranceCore.IgnoranceClient", "ValidateCertificate", bool); }
+// The page to choose a song from: what it was told when it opened.
 static struct mask list_mask;
-static bool list_tab;
-static bool lists_forget;  // The game leaves out the tab all the same.
-static int tabs_shown[8], tabs_count;
-static void lists(void *self, struct mask m, void *pack, int category, bool hide, bool tab) {
-    assert(self && !pack && category == 3 && hide), list_mask = m, list_tab = tab;
-    const bool own = tab && !lists_forget;
-    void *all = AT(self, LISTS, "_enabledLevelCategories", void *) = game_array(NULL, own ? 4 : 3);
-    for (int i = 0; i < (own ? 4 : 3); i++) ORB_FIELD(int, all, 0x20 + 4 * i) = own ? i + 1 : i ? i + 2 : 1;
-}
-static void show_tabs(void *view, int category, void *all) {
-    assert(view && category == 3), tabs_count = ORB_FIELD(int, all, 0x18);
-    for (int i = 0; i < tabs_count; i++) tabs_shown[i] = ORB_FIELD(int, all, 0x20 + 4 * i);
+static bool list_tab, stock_says;
+static bool stock_allows(void *flow) { return assert(flow), stock_says; }
+static void chooses(void *flow, bool first, bool added, bool enabling) {
+    assert(!first && !enabling), (void)added;
+    list_mask = AT(flow, ROOM_FLOW, "_songPackMask", struct mask), list_tab = ((bool (*)(void *, BsMethod *))game_code(ROOM_FLOW, "get_enableCustomLevels"))(flow, NULL);
 }
 static void *pack_of(void *model, void *id) { assert(model && !strncmp(game_text(id), LOCAL, 36)); void *p = game_new("BeatmapLevelPack"); AT(p, "BeatmapLevelPack", "packID", void *) = game_string("orbeats"); return p; }
 static struct mask game_mask(void *id) { const bool own = SAME(id, "orbeats"); assert(own || SAME(id, "custom_levelpack_CustomLevels")); return own ? (struct mask){ { 0, 8, 0, 1 } } : (struct mask){ { 1, 0, 0, 0 } }; }
@@ -309,7 +303,7 @@ int main(void) {
     DEF("MenuRpcManager", "SetIsEntitledToLevel", 2, cross_2), DEF("MenuRpcManager", "LevelLoadError", 1, cross_1), DEF("MenuRpcManager", "LevelLoadSuccess", 1, cross_1);
     DEF(REQUEST, ".ctor", 13, ask), DEF("MultiplayerStatusModel", "IsAvailabilityTaskValid", 0, stock_valid), DEF("QuickPlaySetupModel", "IsQuickPlaySetupTaskValid", 0, stock_valid);
     DEF("UnifiedNetworkPlayerModel", "SetActiveNetworkPlayerModelType", 1, kind), DEF("ClientCertificateValidator", "ValidateCertificateChainInternal", 3, trust), DEF("MultiplayerPsPlusFeatureNotifier", "OnEnable", 0, notify);
-    DEF("IgnoranceCore.IgnoranceClient", "Start", 0, connect_now), DEF(LISTS, "Setup", 5, lists), DEF("SelectLevelCategoryViewController", "Setup", 2, show_tabs), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_of), DEF("SongPackMask", "op_Implicit", 1, game_mask);
+    DEF("IgnoranceCore.IgnoranceClient", "Start", 0, connect_now), DEF(FLOW, "DidActivate", 3, chooses), DEF(ROOM_FLOW, "get_enableCustomLevels", 0, stock_allows), DEF("BeatmapLevelsModel", "GetLevelPackForLevelId", 1, pack_of), DEF("SongPackMask", "op_Implicit", 1, game_mask);
     DEF("UnityEngine.Resources", "FindObjectsOfTypeAll", 1, objects), DEF("StaticPreviewMediaData", ".ctor", 2, media), DEF("UserInfo", ".ctor", 3, info_new);
     DEF("UnityEngine.Application", "get_version", 0, own_version), DEF("System.Net.Http.StringContent", ".ctor", 3, content), DEF(SESSIONS, "GetGameLiftPlayerSessionInfo", 7, session_info);
     DEF("GameLiftConnectionManager", "HandleConnectToServerSuccess", 8, found), DEF("ConnectionFailedException", ".ctor", 1, failed_1), DEF("ConnectionFailedException", ".ctor", 2, failed_2), DEF(MODE, "PresentConnectionErrorDialog", 2, dialog);
@@ -318,14 +312,14 @@ int main(void) {
     assert(start());
 
     void *mode = game_new(MODE), *status = game_new("MultiplayerStatusModel"), *config = game_new("NetworkConfigSO"), *unified = game_new("unified"), *lift = game_new("lift"), *model = game_new("BeatmapLevelsModel");
-    void *session = game_new("session"), *players = game_new("players"), *writer = game_new("writer"), *rpc = game_new("rpc"), *client = game_new("client"), *checker = game_new("checker"), *list = game_new("list");
+    void *session = game_new("session"), *players = game_new("players"), *writer = game_new("writer"), *rpc = game_new("rpc"), *client = game_new("client"), *checker = game_new("checker"), *solo = game_new("SoloFreePlayFlowCoordinator"), *chooser = game_new(ROOM_FLOW);
     void *repository = AT(model, "BeatmapLevelsModel", "_allLoadedBeatmapLevelsRepository", void *) = game_new("repository"), *by_id = AT(repository, "BeatmapLevelsRepository", "_idToBeatmapLevel", void *) = game_new("songs");
     AT(model, "BeatmapLevelsModel", "_allExistingBeatmapLevelsRepository", void *) = repository, found_objects[0] = game_new("NetworkPlayerEntitlementChecker"), AT(found_objects[0], "NetworkPlayerEntitlementChecker", "_beatmapLevelsModel", void *) = model;
     user_model = game_new("user"), stock_task = game_new("stock"), g_asked_user = NULL;
     AT(mode, MODE, "_multiplayerStatusModel", void *) = status, AT(status, "MultiplayerStatusModel", "_networkConfig", void *) = config, AT(mode, MODE, "_unifiedNetworkPlayerModel", void *) = unified;
     AT(unified, "UnifiedNetworkPlayerModel", "_gameLiftNetworkPlayerModel", void *) = lift, AT(players, "ConnectedPlayerManager", "_reliableDataWriter", void *) = writer;
     AT(config, "NetworkConfigSO", "_graphUrl", void *) = game_string("https://stock"), AT(config, "NetworkConfigSO", "_multiplayerStatusUrl", void *) = game_string("https://status"), AT(config, "NetworkConfigSO", "_quickPlaySetupUrl", void *) = game_string("https://quick");
-    AT(config, "NetworkConfigSO", "_maxPartySize", int) = 5, AT(checker, "NetworkPlayerEntitlementChecker", "_beatmapLevelsModel", void *) = AT(list, LISTS, "_beatmapLevelsModel", void *) = model;
+    AT(config, "NetworkConfigSO", "_maxPartySize", int) = 5, AT(checker, "NetworkPlayerEntitlementChecker", "_beatmapLevelsModel", void *) = model;
 #define PROVIDER ORB_FIELD(void *, lift, game_field("any", "_authenticationTokenProviderTask"))
 #define OPEN() GAME(MODE, "DidActivate", (void *, bool, bool, bool, BsMethod *), mode, true, true, false, NULL)
 #define LEAVE(removed) GAME(MODE, "DidDeactivate", (void *, bool, bool, BsMethod *), mode, removed, false, NULL)
@@ -353,10 +347,10 @@ int main(void) {
     AT(flag, "XPlatformAuthFeatureFlag", "<UseXPlatformAuth>k__BackingField", bool) = true;
     assert(!strcmp(VERSION(), "2.04") && SESSION(provider) == provider && flag_seen), CONTENT(QUESTION("2.04")), assert(!strcmp(content_now, QUESTION("2.04")));
     GAME("ClientCertificateValidator", "ValidateCertificateChainInternal", (void *, void *, void *, void *, BsMethod *), mode, NULL, NULL, NULL, NULL), assert(trusted == 1);
-    GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 1, 0, 0, 0 } }, NULL, 3, true, false, NULL), assert(list_mask.part[0] == 1 && !list_mask.part[1] && !list_tab);
+#define CHOOSE(flow, ...) (AT(flow, ROOM_FLOW, "_songPackMask", struct mask) = (struct mask){ { __VA_ARGS__ } }, GAME(FLOW, "DidActivate", (void *, bool, bool, bool, BsMethod *), flow, false, true, false, NULL))
+    CHOOSE(chooser, 1), assert(list_mask.part[0] == 1 && !list_mask.part[1] && !list_tab);
     assert(LEVEL(CUSTOM HASH_C) == NULL && (void *)STATUS_OF(LOCAL) == stock_task && g_songs < 0);
     LEAVE(true);
-#define LIST(tab) GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 1, 0, 0, 0 } }, NULL, 3, true, tab, NULL)
 
     // Another server: its addresses, a player without PSN, and new answers instead of the old ones.
     AT(user_model, "PS4PlatformUserModel", "_ps4PlatformManager", void *) = game_new("manager"), AT(AT(user_model, "PS4PlatformUserModel", "_ps4PlatformManager", void *), "PS4PlatformManager", "_userName", void *) = game_string("Kai");
@@ -397,15 +391,12 @@ int main(void) {
     AT(client, "IgnoranceCore.IgnoranceClient", "UseSsl", bool) = AT(client, "IgnoranceCore.IgnoranceClient", "ValidateCertificate", bool) = true;
     GAME("IgnoranceCore.IgnoranceClient", "Start", (void *, BsMethod *), client, NULL), assert(!connected_ssl);
     GAME("MultiplayerPsPlusFeatureNotifier", "OnEnable", (void *, BsMethod *), mode, NULL), assert(!notified);
-    LIST(false), assert(list_mask.part[0] == 1 && list_mask.part[1] == 8 && list_mask.part[3] == 1 && list_tab);
-    GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 2, 0, 0, 0 } }, NULL, 3, true, false, NULL);
-    assert(list_mask.part[0] == 2 && !list_mask.part[1] && !list_tab);  // A room for the game's own songs.
-    LEAVE(true), LIST(false), assert(list_mask.part[1] == 0 && !list_tab), OPEN(), LIST(false), assert(list_mask.part[1] == 8 && !list_tab);  // The tab only where it is outside of multiplayer, too.
-    LEAVE(true), LIST(true), OPEN(), LIST(false), assert(list_tab && !tabs_count);
-    AT(list, LISTS, "_selectLevelCategoryViewController", void *) = game_new("tabs"), lists_forget = true, LIST(false);
-    assert(tabs_count == 4 && tabs_shown[0] == 1 && tabs_shown[1] == 2 && tabs_shown[2] == 3 && tabs_shown[3] == 4 && has_own_tab(AT(list, LISTS, "_enabledLevelCategories", void *)));
-    tabs_count = 0, GAME(LISTS, "Setup", (void *, struct mask, void *, int, bool, bool, BsMethod *), list, (struct mask){ { 2, 0, 0, 0 } }, NULL, 3, true, false, NULL), assert(!tabs_count);  // A room for the game's own songs stays one.
-    lists_forget = false;
+    CHOOSE(chooser, 1), assert(list_mask.part[0] == 1 && list_mask.part[1] == 8 && list_mask.part[3] == 1 && list_tab);
+    CHOOSE(chooser, 2), assert(list_mask.part[0] == 2 && !list_mask.part[1] && !list_tab);  // A room for the game's own songs.
+    CHOOSE(chooser, ~0ull, ~0ull, ~0ull, ~0ull), assert(list_mask.part[2] == ~0ull && list_tab);  // For everything, as in Quick Play.
+    CHOOSE(solo, 1), assert(!list_mask.part[1]);  // Only what the page of a room says is changed.
+    custom.now = 0, CHOOSE(chooser, 1), assert(!list_mask.part[1] && !list_tab), custom.now = 1;
+    LEAVE(true), CHOOSE(chooser, 1), assert(!list_mask.part[1] && !list_tab), stock_says = true, CHOOSE(chooser, 1), assert(list_tab), stock_says = false, OPEN(), CHOOSE(chooser, 1), assert(list_tab);
     assert(g_songs == 2);  // Not the damaged one.
 
     // IDs: here, on the way, and back. The game's own ones stay.

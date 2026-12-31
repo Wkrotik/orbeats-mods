@@ -29,7 +29,8 @@ ORB_SWITCH(custom, "Custom songs", true)
 enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 48, CHARTS = 40, NOT_OWNED = 1, NOT_LOADED, OK };  // The last three: the game's answers to "do you have this song?".
 #define PLAYS_AS "1.40.8"  // The version for PC and Quest that speaks the same protocol as 2.04 for PS4. The servers know the protocols by these numbers, and a room turns away every other 1.40.
 #define MODE "MultiplayerModeSelectionFlowCoordinator"
-#define LISTS "LevelFilteringNavigationController"
+#define FLOW "LevelSelectionFlowCoordinator"
+#define ROOM_FLOW "MultiplayerLevelSelectionFlowCoordinator"
 #define KEY "BeatmapKeyNetSerializable"
 #define SESSION_MANAGER "MultiplayerSessionManager"
 #define PLAYER "ConnectedPlayerManager/ConnectedPlayer"
@@ -54,7 +55,7 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 48, CHARTS = 40,
     X(writer, "ConnectedPlayerManager", "_reliableDataWriter") X(written, "LiteNetLib.Utils.NetDataWriter", "_position") \
     X(data, "LiteNetLib.Utils.NetDataReader", "_data") X(position, "LiteNetLib.Utils.NetDataReader", "_position") X(size, "LiteNetLib.Utils.NetDataReader", "_dataSize") \
     X(key_level, KEY, "<levelID>k__BackingField") X(key_mode, KEY, "<beatmapCharacteristicSerializedName>k__BackingField") X(key_difficulty, KEY, "<difficulty>k__BackingField") \
-    X(checker_model, "NetworkPlayerEntitlementChecker", "_beatmapLevelsModel") X(list_model, LISTS, "_beatmapLevelsModel") X(pack_id, "BeatmapLevelPack", "packID") \
+    X(checker_model, "NetworkPlayerEntitlementChecker", "_beatmapLevelsModel") X(room_packs, ROOM_FLOW, "_songPackMask") X(pack_id, "BeatmapLevelPack", "packID") \
     X(name, "BeatmapLevel", "songName") X(sub, "BeatmapLevel", "songSubName") X(artist, "BeatmapLevel", "songAuthorName") X(mappers, "BeatmapLevel", "allMappers") \
     X(bpm, "BeatmapLevel", "beatsPerMinute") X(duration, "BeatmapLevel", "songDuration") X(basic, "BeatmapLevel", "_beatmapBasicDatas") X(keys, "BeatmapLevel", "_beatmapKeysCache") \
     X(id_mode, "BeatmapKey", "beatmapCharacteristic") X(id_difficulty, "BeatmapKey", "difficulty") \
@@ -72,7 +73,7 @@ enum { BEAT_TOGETHER, OWN_SERVER, STOCK, SONGS = 1000, OTHERS = 48, CHARTS = 40,
     X(level_new, "BeatmapLevel", ".ctor", 17) X(keys, "BeatmapLevel", "GetBeatmapKeys", 0) X(media_new, "StaticPreviewMediaData", ".ctor", 2) \
     X(pack_of, "BeatmapLevelsModel", "GetLevelPackForLevelId", 1) X(level_of, "BeatmapLevelsModel", "GetBeatmapLevel", 1) X(mask_of, "SongPackMask", "op_Implicit", 1) X(all, "UnityEngine.Resources", "FindObjectsOfTypeAll", 1)
 #define CLASSES(X) \
-    X(config, "NetworkConfigSO") X(info, "UserInfo") X(byte, "System.Byte") X(string, "System.String") X(level, "BeatmapLevel") X(media, "StaticPreviewMediaData") X(bar, "LevelBar") X(basic, "BeatmapBasicData") X(mode, "BeatmapCharacteristicSO") X(checker, "NetworkPlayerEntitlementChecker") X(player, PLAYER)
+    X(room_flow, ROOM_FLOW) X(config, "NetworkConfigSO") X(info, "UserInfo") X(byte, "System.Byte") X(string, "System.String") X(level, "BeatmapLevel") X(media, "StaticPreviewMediaData") X(bar, "LevelBar") X(basic, "BeatmapBasicData") X(mode, "BeatmapCharacteristicSO") X(checker, "NetworkPlayerEntitlementChecker") X(player, PLAYER)
 #define X(id, cls, name) static int f_##id;
 FIELDS(X)
 #undef X
@@ -603,46 +604,30 @@ static void hk_cleared(void *self, void *user, BsMethod *method) { g_room.level[
 
 // ---- The song list in multiplayer: with the tab for custom songs, and with the pack of OrBeats when the room allows only some packs.
 struct mask { uint64_t part[4]; };
-static bool g_tab = true;  // As outside of multiplayer.
 static struct mask mask_of(void *pack) { return ((struct mask (*)(void *, BsMethod *))*(void *const *)m_mask_of)(pack, m_mask_of); }
 static bool custom_in(struct mask packs) {  // A room can be for the game's songs only. PC and Quest know it by this name.
     const struct mask it = mask_of(text("custom_levelpack_CustomLevels"));
     for (int i = 0; i < 4; i++) if ((packs.part[i] & it.part[i]) != it.part[i]) return false;
     return true;
 }
-enum { OWN_SONGS = 2 };  // SelectLevelCategoryViewController.LevelCategory.CustomSongs
-static bool has_own_tab(void *tabs) { for (int i = 0; tabs && i < BS_FIELD(int, tabs, 0x18); i++) if (BS_FIELD(int, tabs, 0x20 + 4 * i) == OWN_SONGS) return true; return false; }
-static void add_own_tab(void *self, int category) {  // Seen on a PS4: the room allows them, but the game shows no tab.
-    static bool looked;
-    static int f_enabled = -1, f_view = -1;
-    static BsMethod *m_setup;
-    if (!looked) looked = true, f_enabled = bs_field(LISTS, "_enabledLevelCategories"), f_view = bs_field(LISTS, "_selectLevelCategoryViewController"), m_setup = bs_method("SelectLevelCategoryViewController", "Setup", 2);
-    void *tabs = f_enabled >= 0 ? BS_FIELD(void *, self, f_enabled) : NULL, *view = f_view >= 0 ? BS_FIELD(void *, self, f_view) : NULL;
-    const int n = tabs ? BS_FIELD(int, tabs, 0x18) : 0;
-    if (has_own_tab(tabs)) { bs_log("the tab for your songs is there"); return; }
-    BsClass *k = bs_class("SelectLevelCategoryViewController/LevelCategory");
-    if (n < 1 || n > 16 || !view || !m_setup || !k) { bs_log("NOT FOUND what the tab for your songs needs"); return; }
-    void *more = il2cpp_array_new(k, (uintptr_t)n + 1);
-    for (int i = 0; i <= n; i++) BS_FIELD(int, more, 0x20 + 4 * i) = i == 1 ? OWN_SONGS : BS_FIELD(int, tabs, 0x20 + 4 * (i > 1 ? i - 1 : i));  // The second one, as in Solo.
-    BS_SET(self, f_enabled, more);
-    BS_CODE(m_setup, void, void *, int, void *)(view, category, more, m_setup);
-    bs_log("the game left out the tab for your songs: added");
-}
-static void (*o_lists)(void *, struct mask, void *, int, bool, bool, BsMethod *);
-static void hk_lists(void *self, struct mask packs, void *pack, int category, bool hide, bool tab, BsMethod *method) {
-    const bool room = g_inside && ours(), own_songs = room && songs_on() && g_songs > 0, allowed = room && custom_in(packs);
-    if (room) bs_log("songs to choose from: %d of your own, this room %s them, tab outside of rooms: %s", own_songs ? g_songs : 0, allowed ? "allows" : "does not allow", g_tab ? "yes" : "no");
-    if (!g_inside) g_tab = tab;
-    else if (own_songs && allowed) {
-        void *model = BS_FIELD(void *, self, f_list_model), *own = model ? BS_CODE(m_pack_of, void *, void *, void *)(model, text(g_song[0].level), m_pack_of) : NULL;
-        if (own && BS_FIELD(void *, own, f_pack_id)) {
+// The game asks itself whether songs of your own are allowed here, and says no in a room. MultiplayerCore changes the same answer on PC.
+// LevelFilteringNavigationController.Setup, which gets the answer, is never called in the PS4's game: it is a part of its caller there.
+static struct mask *packs_of(void *flow) { return &BS_FIELD(struct mask, flow, f_room_packs); }
+static bool (*o_allowed)(void *, BsMethod *);
+static bool hk_allowed(void *self, BsMethod *method) { return o_allowed(self, method) || (g_inside && songs_on() && g_songs > 0 && custom_in(*packs_of(self))); }
+static void (*o_choose)(void *, bool, bool, bool, BsMethod *);
+static void hk_choose(void *self, bool first, bool added, bool enabling, BsMethod *method) {  // Also Solo and Party.
+    if (added && g_inside && songs_on() && g_songs > 0 && BS_FIELD(BsClass *, self, 0) == k_room_flow) {
+        struct mask *packs = packs_of(self);
+        const bool allowed = custom_in(*packs);
+        void *model = allowed ? songs_model() : NULL, *own = model ? BS_CODE(m_pack_of, void *, void *, void *)(model, text(g_song[0].level), m_pack_of) : NULL;
+        if (own && BS_FIELD(void *, own, f_pack_id)) {  // The room may be for songs of your own only.
             const struct mask more = mask_of(BS_FIELD(void *, own, f_pack_id));
-            for (int i = 0; i < 4; i++) packs.part[i] |= more.part[i];
+            for (int i = 0; i < 4; i++) packs->part[i] |= more.part[i];
         }
-        tab = tab || g_tab;
+        bs_log(allowed ? "choosing a song: with the tab for your own" : "choosing a song: this room is for the game's songs only");
     }
-    o_lists(self, packs, pack, category, hide, tab, method);
-    if (own_songs && allowed && tab) add_own_tab(self, category);
+    o_choose(self, first, added, enabling, method);
 }
 
 #include "play.h"
@@ -900,7 +885,8 @@ static bool start(void) {
     (void)bs_hook("MenuRpcManager", "InvokeSetIsEntitledToLevel", 3, ON(heard)),
     (void)bs_hook("MenuRpcManager", "LevelLoadError", 1, ON(failed)),
     (void)bs_hook("MenuRpcManager", "LevelLoadSuccess", 1, ON(loaded)),
-    (void)bs_hook(LISTS, "Setup", 5, ON(lists)),
+    (void)bs_hook(ROOM_FLOW, "get_enableCustomLevels", 0, ON(allowed)),
+    (void)bs_hook(FLOW, "DidActivate", 3, ON(choose)),
     (void)bs_hook("MenuRpcManager", "InvokeSetSelectedBeatmap", 2, ON(selected)),
     (void)bs_hook("MenuRpcManager", "InvokeClearSelectedBeatmap", 1, ON(cleared)),
     (void)bs_hook(SESSION_MANAGER, "SetLocalPlayerState", 2, ON(state)),
