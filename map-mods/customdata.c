@@ -828,7 +828,8 @@ struct tk_event { float beat, dur; uint32_t anim; uint16_t track, parent, repeat
 // prev: the path that was there before the last AssignPathAnimation; the new path comes in over `dur` beats.
 struct tk_state { uint32_t path[AN_PROPS]; struct { uint32_t prev; float beat, dur; uint8_t ease; } blend[AN_PROPS];
                   struct { uint32_t anim; float beat, dur; uint16_t repeat; uint8_t ease; } act[AN_PROPS];
-                  uint16_t parent; uint32_t self; bool stays; };
+                  uint16_t parent; uint32_t self; bool stays;
+                  uint32_t changes; float busy; };  // AnimateTrack: how many times it changed the track, and the song time when the last of them is over
 static struct { uint64_t names[TK_MAX]; unsigned n; struct tk_event *ev; unsigned nev, capev, cur; float bpm, beat;
                 struct tk_state *st; unsigned stcap, other, dropped; bool v2;  // st: of stcap tracks, NULL without events
                 uint16_t player, part[TK_TARGETS], fog; void *origin; float obase[3], orot[4]; unsigned nparent, nplayer;
@@ -3083,7 +3084,7 @@ static void en_set(void *obj, const char *method, const float *v, int floats) {
 }
 static bool g_en_pending;
 // Objects of the environment that follow a track (`_track` of an entry): AnimateTrack moves, turns and scales them.
-enum { EN_TRACKED = 1024 };
+enum { EN_TRACKED = 8192 };  // MEASURED: maps with 1655, 2262 and 2870.
 static struct { void *t; uint16_t track[NX_TRACKS], parent; } g_en_tracked[EN_TRACKED];  // parent: the track it hangs under now
 enum { EN_HOLDERS = 1024 };  // One for each parent track with scenery. MEASURED: a map with 173.
 static void holders_reset(void);
@@ -3091,15 +3092,26 @@ static struct { void *fog, *tube; } g_en_tcomp[EN_TRACKED];  // component arrays
 static uint32_t g_en_thandle[EN_TRACKED][2];
 static uint8_t g_en_tlooked[EN_TRACKED];
 static struct { float v[6]; uint8_t mask; } g_en_tlast[EN_TRACKED];  // what was last written (fog 0-3, tube 4-5)
+static struct { uint32_t rest; uint8_t pos, rot, scale; float p[3], q[4], sc[3]; } g_en_at[EN_TRACKED];  // What was written last, and by which property; rest: see en_rests
 static int g_en_ntracked;
+static unsigned g_en_dropped;
+static bool en_follow(void *t, const uint16_t *track) {
+    if (!track[0]) return false;
+    if (g_en_ntracked == EN_TRACKED) { g_en_dropped++; return false; }
+    const int i = g_en_ntracked++;
+    g_en_tracked[i].t = t; g_en_tracked[i].parent = 0; memcpy(g_en_tracked[i].track, track, sizeof(g_en_tracked[i].track));
+    memset(&g_en_at[i], 0, sizeof(g_en_at[i]));
+    return true;
+}
 static int g_nfog;           // fog components changed in this level (see fog_params)
 static unsigned g_cm_logged;
 static void en_tracked_reset(void) {
     for (int i = 0; i < g_en_ntracked && i < EN_TRACKED; i++) {
         for (int k = 0; k < 2; k++) if (g_en_thandle[i][k]) { p_gchandle_free(g_en_thandle[i][k]); g_en_thandle[i][k] = 0; }
+        memset(&g_en_at[i], 0, sizeof(g_en_at[i]));
         g_en_tlooked[i] = 0; g_en_tcomp[i].fog = g_en_tcomp[i].tube = NULL; g_en_tlast[i].mask = 0;
     }
-    g_en_ntracked = 0; g_nfog = 0; g_cm_logged = 0;
+    g_en_ntracked = 0; g_en_dropped = 0; g_nfog = 0; g_cm_logged = 0;
     holders_reset();
 }
 // Adds a copied object and its children to the list, so that later entries find them by path.
@@ -3319,8 +3331,9 @@ static void *en_material(uint8_t shader, const float *col, uint8_t kwset) {
 }
 // Makes the shape of one entry under the environment's root object (so it goes away with the level). Returns its
 // transform.
-enum { EN_SHAPES = 3000, EN_CLONES = 512 };
-// One match can clone an entire subtree. Count attempts across all selectors, including failed clones.
+// MEASURED: maps with 2867 shapes and with 2258 copies, each of them one object.
+// One match can copy an entire subtree. Count attempts across all selectors, including failed copies.
+enum { EN_SHAPES = 8192, EN_CLONES = 8192 };
 static bool en_clone_allowed(unsigned attempts) { return attempts < EN_CLONES && g_ens.n < g_ens.room; }
 typedef struct { float x, y, z; } an_v3;
 typedef struct { float x, y, z, w; } an_q;
@@ -3660,7 +3673,7 @@ static void en_apply(void) {
             shapes++;
             en_props(e, t, unit);
             if (k < 8) slog("Chroma environment: entry %u (a shape) took %lu us", k, (unsigned long)(sceKernelGetProcessTime() - te));
-            if (e->track[0] && g_en_ntracked < EN_TRACKED) { g_en_tracked[g_en_ntracked].t = t; g_en_tracked[g_en_ntracked].parent = 0; memcpy(g_en_tracked[g_en_ntracked++].track, e->track, sizeof(e->track)); tracked++; }
+            tracked += en_follow(t, e->track);
             continue;
         }
         int limit = g_ens.n;  // copies made by this entry are not matched by it
@@ -3689,7 +3702,7 @@ static void en_apply(void) {
             for (int ti = 0; ti < nt; ti++) {
                 void *t = targets[ti];
                 en_props(e, t, unit);
-                if (e->track[0] && g_en_ntracked < EN_TRACKED) { g_en_tracked[g_en_ntracked].t = t; g_en_tracked[g_en_ntracked].parent = 0; memcpy(g_en_tracked[g_en_ntracked++].track, e->track, sizeof(e->track)); tracked++; }
+                tracked += en_follow(t, e->track);
             }
         }
         changed += hits;
@@ -3699,6 +3712,7 @@ static void en_apply(void) {
     }
     if (clone_limit) slog("Chroma environment: skipped further copies after %u attempts (%d transforms)", attempts, g_ens.n);
     if (copies || tracked || shapes || shape_fail) slog("Chroma environment: %u copies made (%u of their scripts stay off), %u shapes made (%u failed), %u objects follow a track", copies, refused, shapes, shape_fail, tracked);
+    if (g_en_dropped) slog("Chroma environment: %u objects do NOT follow their track, there is only room for %d", g_en_dropped, EN_TRACKED);
     slog("Chroma environment: %u entries on %d environment objects (of %d transforms): %u changes, %u entries matched nothing; %u entries "
          "had parts NOT SUPPORTED; took %lu ms (listing %lu ms)", g_en.n, in_scene, n, changed, no_match, g_en.other,
          (unsigned long)((sceKernelGetProcessTime() - t0) / 1000), (unsigned long)((t_scan - t0) / 1000));
@@ -3869,6 +3883,8 @@ static void nx_note_rotation(void *ctl, const struct nx_entry *e) {
 typedef void (*NxNoteInit_t)(void *self, void *data, void *spawn, float end_rotation, float scale, int look, int random, void *mi);
 static NxNoteInit_t o_NxNoteInit;
 static void nx_quat_mul(const float *a, const float *b, float *o);
+static float tk_base(void);
+static float tk_start(float beat);
 static void tk_advance(void) {
     if (!g_tk.nev || !g_tk.st) return;
     float beat = bpm_beat(g_song_time, g_tk.bpm);
@@ -3886,6 +3902,11 @@ static void tk_advance(void) {
         }
         if (!ev->anim || ev->anim > g_an_nobjs) continue;
         const struct an_obj *o = &g_an_objs[ev->anim - 1];
+        if (ev->kind != TK_PATH) {
+            const float over = tk_start(ev->beat) + (ev->dur > 0 ? ev->dur * (float)(ev->repeat + 1) * 60 / tk_base() : 0);
+            s->changes++;
+            if (over > s->busy) s->busy = over;
+        }
         for (int p = 0; p < AN_PROPS; p++) {
             if (!o->count[p]) {
                 if (o->first[p] == AN_CLEAR) { if (ev->kind == TK_PATH) s->path[p] = s->blend[p].prev = 0; else s->act[p].anim = 0; }
@@ -3902,12 +3923,13 @@ static void tk_advance(void) {
 // How far an event that started at `beat` and lasts `dur` beats is. The mod turns the duration into seconds once, with
 // the level's base tempo (CoroutineEventManager: 60 * duration / currentBpm), and measures song time from the event.
 // MEASURED on the PC (level with a tempo change before the event): the base tempo is used, not the changed one.
-static float tk_frac(float beat, float dur) {
-    if (dur <= 0) return 1;
-    float base = g_tk.bpm > 0 ? g_tk.bpm : 120, b = 0, at = 0, bpm = base;
+static float tk_base(void) { return g_tk.bpm > 0 ? g_tk.bpm : 120; }
+static float tk_start(float beat) {  // In seconds.
+    float b = 0, at = 0, bpm = tk_base();
     for (int i = 0; i < g_nbpm && g_bpm[i].beat <= beat; i++) { b = g_bpm[i].beat; at = g_bpm[i].sec; bpm = g_bpm[i].bpm; }
-    return (g_song_time - (at + (beat - b) * 60 / bpm)) / (dur * 60 / base);
+    return at + (beat - b) * 60 / bpm;
 }
+static float tk_frac(float beat, float dur) { return dur <= 0 ? 1 : (g_song_time - tk_start(beat)) / (dur * 60 / tk_base()); }
 // What AnimateTrack gives a track for one property right now.
 static bool tk_act(const struct tk_state *s, int prop, bool quat, float *v) {
     if (!s->act[prop].anim) return false;
@@ -4473,16 +4495,16 @@ static void holder_place(int i) {
     tk_track_xf(g_holder_track[i], to.p, to.q, to.sc);
     holder_put(i, &to);
 }
-static void en_parent(int i) {  // AssignTrackParent for scenery: as in the mod, it hangs under an object that moves with the parent track.
+static bool en_parent(int i) {  // Whether it has another parent now. AssignTrackParent for scenery: as in the mod, it hangs under an object that moves with the parent track.
     const struct tk_state *s = NULL;
     for (int k = 0; k < NX_TRACKS && g_en_tracked[i].track[k]; k++) if (g_tk.st[g_en_tracked[i].track[k] - 1].parent) s = &g_tk.st[g_en_tracked[i].track[k] - 1];
-    if (!s || g_en_tracked[i].parent == s->parent) return;
+    if (!s || g_en_tracked[i].parent == s->parent) return false;
     g_en_tracked[i].parent = s->parent;
     int h = 0;
     while (h < g_nholder && g_holder_track[h] != s->parent) h++;
-    if (h == EN_HOLDERS) return;
+    if (h == EN_HOLDERS) return false;
     if (h == g_nholder) {
-        if (!(g_holder[h] = new_transform("ParentObject"))) return;
+        if (!(g_holder[h] = new_transform("ParentObject"))) return false;
         g_holder_handle[h] = p_gchandle_new(g_holder[h], false);
         g_holder_track[h] = s->parent, g_holder_at[h] = HOLDER_NEW, g_nholder++;
     }
@@ -4492,6 +4514,7 @@ static void en_parent(int i) {  // AssignTrackParent for scenery: as in the mod,
     set_parent(g_en_tracked[i].t, g_holder[h], s->stays);
     static unsigned lines;
     if (lines++ < 6) { char nm[64]; obj_name(g_en_tracked[i].t, nm, sizeof(nm)); slog("scenery \"%s\" now moves with track %u%s", nm, s->parent, s->stays ? ", from where it is" : ""); }
+    return true;
 }
 static bool en_act(int i, int prop, bool quat, float *v) {  // What AnimateTrack gives the tracks of an object, together.
     bool has = false;
@@ -4502,22 +4525,53 @@ static bool en_act(int i, int prop, bool quat, float *v) {  // What AnimateTrack
     }
     return has;
 }
+// As the mod (TransformController), which writes when a track changes and when the object gets another parent, and otherwise leaves the object to
+// the game and to its parent. An object that rests costs nothing: thousands of them do most of the time.
+static void en_place(int i, bool again) {
+    void *t = g_en_tracked[i].t;
+    const float unit = g_en.v2 ? 0.6f : 1.0f;
+    float v[4] = { 0, 0, 0, 0 };
+    int by = en_act(i, AN_LPOS, false, v) ? AN_LPOS : en_act(i, g_en.v2 ? AN_POS : AN_WPOS, false, v) ? AN_WPOS : -1;
+    if (by >= 0 && (again || g_en_at[i].pos != by + 1 || memcmp(g_en_at[i].p, v, 12))) {
+        const an_v3 to = { v[0] * unit, v[1] * unit, v[2] * unit };
+        if (by == AN_LPOS) g_tr.set_pos(t, to, g_tr.m_set_pos); else g_tr.set_wpos(t, to, g_tr.m_set_wpos);
+        memcpy(g_en_at[i].p, v, 12);
+    }
+    g_en_at[i].pos = (uint8_t)(by + 1);
+    by = en_act(i, AN_LROT, true, v) ? AN_LROT : en_act(i, g_en.v2 ? AN_ROT : AN_WROT, true, v) ? AN_WROT : -1;
+    if (by >= 0 && (again || g_en_at[i].rot != by + 1 || memcmp(g_en_at[i].q, v, 16))) {
+        const an_q to = { v[0], v[1], v[2], v[3] };
+        if (by == AN_LROT) g_tr.set_rot(t, to, g_tr.m_set_rot); else g_tr.set_wrot(t, to, g_tr.m_set_wrot);
+        memcpy(g_en_at[i].q, v, 16);
+    }
+    g_en_at[i].rot = (uint8_t)(by + 1);
+    const bool scale = en_act(i, AN_SCALE, false, v);
+    if (scale && (again || !g_en_at[i].scale || memcmp(g_en_at[i].sc, v, 12))) g_tr.set_scale(t, (an_v3){ v[0], v[1], v[2] }, g_tr.m_set_scale), memcpy(g_en_at[i].sc, v, 12);
+    g_en_at[i].scale = scale;
+}
+// Whether everything about its tracks is over and written. Points that are calculated can change at any time.
+static bool en_rests(int i) {
+    uint32_t changes = 1; bool over = !g_pv_used;
+    for (int k = 0; k < NX_TRACKS && g_en_tracked[i].track[k]; k++) {
+        const struct tk_state *s = &g_tk.st[g_en_tracked[i].track[k] - 1];
+        changes += s->changes, over = over && g_song_time > s->busy;
+    }
+    if (over && g_en_at[i].rest == changes) return true;
+    g_en_at[i].rest = over ? changes : 0;
+    return false;
+}
 static void en_track_frame(void) {
     if (!g_en_ntracked || !g_tk.nev || !g_tk.st || !fx_mine()) return;
     tk_advance();
     if (g_tk.nparent && g_nx_noodle) {
-        for (int i = 0; i < g_en_ntracked; i++) if (g_en_tracked[i].t && g_en_tracked[i].track[0] && an_transform_api(g_en_tracked[i].t)) en_parent(i);
+        for (int i = 0; i < g_en_ntracked; i++) if (g_en_tracked[i].t && g_en_tracked[i].track[0] && an_transform_api(g_en_tracked[i].t) && en_parent(i)) en_place(i, true);
         for (int h = 0; h < g_nholder; h++) holder_place(h);
     }
     for (int i = 0; i < g_en_ntracked; i++) {
         void *t = g_en_tracked[i].t; uint16_t id = g_en_tracked[i].track[0]; float v[4] = { 0, 0, 0, 0 };
         if (!t || !id || !an_transform_api(t)) continue;
-        float unit = g_en.v2 ? 0.6f : 1.0f;
-        if (en_act(i, AN_LPOS, false, v)) g_tr.set_pos(t, (an_v3){ v[0] * unit, v[1] * unit, v[2] * unit }, g_tr.m_set_pos);
-        else if (en_act(i, g_en.v2 ? AN_POS : AN_WPOS, false, v)) g_tr.set_wpos(t, (an_v3){ v[0] * unit, v[1] * unit, v[2] * unit }, g_tr.m_set_wpos);
-        if (en_act(i, AN_LROT, true, v)) g_tr.set_rot(t, (an_q){ v[0], v[1], v[2], v[3] }, g_tr.m_set_rot);
-        else if (en_act(i, g_en.v2 ? AN_ROT : AN_WROT, true, v)) g_tr.set_wrot(t, (an_q){ v[0], v[1], v[2], v[3] }, g_tr.m_set_wrot);
-        if (en_act(i, AN_SCALE, false, v)) g_tr.set_scale(t, (an_v3){ v[0], v[1], v[2] }, g_tr.m_set_scale);
+        if (en_rests(i)) continue;
+        en_place(i, false);
         // AnimateComponent
         unsigned fm = 0, tm = 0; float fv[4], tv[2];
         for (int k = 0; k < 4; k++) if (en_act(i, AN_FOG_ATT + k, false, v)) { fv[k] = v[0]; fm |= 1u << k; }

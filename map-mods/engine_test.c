@@ -525,7 +525,8 @@ static Il2CppObject *more_invoke(const MethodInfo *m, void *o, void **args, Il2C
     fprintf(stderr, "no stand-in for %s\n", name), abort();
 }
 static an_v3 more_get_pos(void *o, const MethodInfo *m) { (void)m; const float *p = thing_of(o)->pos; return (an_v3){ p[0], p[1], p[2] }; }
-static void more_set_pos(void *o, an_v3 v, const MethodInfo *m) { (void)m; memcpy(thing_of(o)->pos, &v, 12); }
+static int placed;  // How often a position was written.
+static void more_set_pos(void *o, an_v3 v, const MethodInfo *m) { (void)m; placed++; memcpy(thing_of(o)->pos, &v, 12); }
 static void more_set_rot(void *o, an_q v, const MethodInfo *m) { (void)m; memcpy(thing_of(o)->rot, &v, 16); }
 static void more_set_scale(void *o, an_v3 v, const MethodInfo *m) { (void)m; memcpy(thing_of(o)->scale, &v, 12); }
 static void *more_get_tr(void *o, const MethodInfo *m) { (void)m; return more_invoke(more_method(NULL, "get_transform", 0), o, NULL, NULL); }
@@ -923,6 +924,33 @@ static void test_scenery(void) {
     parent_was = -1, g_song_time = 0, en_track_frame(), g_song_time = 1, en_track_frame();
     assert(parent_was == 0 && near(thing_of(pillar)->parent->pos[2], 600));
     en_tracked_reset(), assert(!g_nholder && handles_made == handles_freed);
+
+    // An object is written while its track moves, once more at the end, and then belongs to the game and to its parent again.
+    events("[{\"b\":0,\"t\":\"AnimateTrack\",\"d\":{\"track\":\"w\",\"duration\":2,\"repeat\":1,\"position\":[[0,0,0,0],[8,0,0,1]]}},"
+           "{\"b\":10,\"t\":\"AnimateTrack\",\"d\":{\"track\":\"q\",\"localPosition\":[0,0,3]}},{\"b\":10,\"t\":\"AssignTrackParent\",\"d\":{\"parentTrack\":\"q\",\"childrenTracks\":[\"w\"]}},"
+           "{\"b\":20,\"t\":\"AnimateTrack\",\"d\":{\"track\":\"w\",\"position\":[5,0,0]}}]", false);
+    g_en.v2 = false;
+    const uint16_t moves[NX_TRACKS] = { 1 }, none[NX_TRACKS] = { 0 };
+    assert(en_follow(pillar, moves) && !en_follow(ring, none) && g_en_ntracked == 1);
+    const float second = 60 / tk_base();  // A beat.
+    float *x = thing_of(pillar)->pos;
+    g_song_time = second, en_track_frame(), assert(near(x[0], 4) && !en_rests(0));
+    g_song_time = 3 * second, en_track_frame(), assert(near(x[0], 4));  // The second time.
+    g_song_time = 4.5f * second, en_track_frame(), assert(near(x[0], 8));
+    placed = 0, x[0] = 77;
+    for (int f = 0; f < 5; f++) g_song_time += .1f * second, en_track_frame();
+    assert(!placed && x[0] == 77 && en_rests(0));
+    // With another parent it gets its place in the world again, before the parent takes it along.
+    thing_of(pillar)->parent = NULL, g_song_time = 10 * second, en_track_frame();
+    assert(x[0] == 8 && thing_of(pillar)->parent && thing_of(pillar)->parent->pos[2] == 3);
+    placed = 0, x[0] = 77, g_song_time = 11 * second, en_track_frame(), en_track_frame(), assert(!placed && x[0] == 77);
+    g_song_time = 20 * second, en_track_frame(), assert(x[0] == 5);
+    g_song_time = second, en_track_frame(), assert(near(x[0], 4));  // The song starts again.
+    // As many as a map has, and the rest is counted.
+    en_tracked_reset();
+    for (int n = 0; n < EN_TRACKED; n++) assert(en_follow(pillar, moves));
+    assert(EN_TRACKED >= 2870 && EN_CLONES >= 2258 && EN_SHAPES >= 2867 && !en_follow(pillar, moves) && g_en_dropped == 1 && g_en_ntracked == EN_TRACKED);
+    en_tracked_reset(), assert(!g_en_ntracked && !g_en_dropped);
 }
 
 static void game_nothing(void *self, void *mi) { (void)self, (void)mi; }

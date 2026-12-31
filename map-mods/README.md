@@ -5,6 +5,13 @@ contains all of this code: the first one that starts runs it, and the others onl
 
 **Known problems on the PS4.** The scenery of many maps does not look as on PC. Somewhere Out There (`1e6ff`) crashed once; the cause is not known. Its pause menu opened far away from the player until 1.4.4. Copied track rings stay where the map puts them and do not turn with the others.
 
+## 1.4.6 — whole stages
+
+- **Large stages were cut off.** A map got 512 copies of scenery at most, and only 1024 objects could follow a track; the rest stayed where the map puts them before it needs them, often far away, and the log did not say so. Somewhere Out There (`1e6ff`) copies 2258 objects and moves 2262, `23f6b` 2065 and 1655, `3bbb0` moves 2870. There is room for 8192 of each now, and the log names what still does not fit. The limit of 512 was a guess against crashes; the crash that it was for came from scripts of copies and is fixed since 1.4.2.
+- **Scenery is written only when its track changes** or when it gets another parent, as in the mod (`TransformController`). Before, every object was written in every frame. That cost time, and an object with a place in the world did not go along with its parent.
+
+Tested on the PC with stand-ins for the game; not seen on a PS4 yet. A stage with thousands of objects is also more to draw.
+
 ## 1.4.5 — rooms with several players
 
 The notes, walls and note movement of the other players in a room belong to the game. The map mods leave them alone (`of_another`, `hk_OtherNotes`) and forget the song when its clock is gone, because a room has no pause menu to end with. BeatTogether plays maps that require these mods since 1.2.0, when they run. Tested on the PC with stand-ins (`test_room`). On a PS4, a Chroma map ("Spells", `35a0b`) was played in a room with another player on 2026-12-30: all 947 notes matched the file, no errors. Maps that require Noodle Extensions or Mapping Extensions have not been tried in a room yet.

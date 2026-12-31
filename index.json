@@ -69,7 +69,7 @@
       "id": "chroma",
       "name": "Chroma",
       "author": "Aeroluna, for the PS4 by Mateusz Dera",
-      "version": "1.4.5",
+      "version": "1.4.6",
       "description": "Shows the own colours that maps give to notes, walls and lights. Maps that ask for it can be played without it, too.",
       "warning": "Experimental. Scenery can look different from PC, and a few maps can crash Beat Saber. Other maps are not affected.",
       "license": "GPL-3.0-only, with parts under MIT",
@@ -77,9 +77,9 @@
       "orbeats": "0.11.0",
       "component": "map-engine",
       "game": "CUSA12878 2.04",
-      "file": "dist/chroma-1.4.5.prx",
+      "file": "dist/chroma-1.4.6.prx",
       "bytes": 426528,
-      "sha256": "65ee38829cd15bad90a10079f4315000ad036628045355521c82a890ad106421",
+      "sha256": "b4369b3e79ac7f90800c3e7f7a335d90648880ce14d01593fa55ab6049fcfcc4",
       "picture": "pictures/chroma.png"
     },
     {
@@ -283,7 +283,7 @@
       "id": "mapping-extensions",
       "name": "Mapping Extensions",
       "author": "Kyle1413, for the PS4 by Mateusz Dera",
-      "version": "1.4.5",
+      "version": "1.4.6",
       "description": "Plays maps with notes and walls outside the usual lanes, and in between them. Experimental.",
       "warning": "Experimental. Maps can look different from PC, and a few can crash Beat Saber. Other maps are not affected.",
       "license": "GPL-3.0-only, with parts under MIT",
@@ -291,9 +291,9 @@
       "orbeats": "0.11.0",
       "component": "map-engine",
       "game": "CUSA12878 2.04",
-      "file": "dist/mapping-extensions-1.4.5.prx",
+      "file": "dist/mapping-extensions-1.4.6.prx",
       "bytes": 426560,
-      "sha256": "7d9437dea2c74ef40fd6db7588bd911889e82f501ad844dfe684a53514bcd1e7",
+      "sha256": "67efab5704f7bd2648f1e6cc9737bb5bd3e21306a7221712b89b1f539fc0bfc8",
       "picture": "pictures/mapping-extensions.png"
     },
     {
@@ -350,7 +350,7 @@
       "id": "noodle-extensions",
       "name": "Noodle Extensions",
       "author": "Aeroluna, for the PS4 by Mateusz Dera",
-      "version": "1.4.5",
+      "version": "1.4.6",
       "description": "Plays maps whose notes and walls fly, turn and move in their own ways. Experimental: very large maps can run slowly or stop the game.",
       "warning": "Experimental. Maps can look different from PC or run slowly, and a few can crash Beat Saber. Other maps are not affected.",
       "license": "GPL-3.0-only, with parts under MIT",
@@ -358,9 +358,9 @@
       "orbeats": "0.11.0",
       "component": "map-engine",
       "game": "CUSA12878 2.04",
-      "file": "dist/noodle-extensions-1.4.5.prx",
+      "file": "dist/noodle-extensions-1.4.6.prx",
       "bytes": 426560,
-      "sha256": "033bb679524ef5f71357cd4c65f16f1838bfbd6deddf29c7b2a6ae1eea97193d",
+      "sha256": "e93af37f110ab246e0b00eaddaceeedd4d1f6fb2a7bf474608a5b4afa6a58c60",
       "picture": "pictures/noodle-extensions.png"
     },
     {
