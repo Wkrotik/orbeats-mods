@@ -1,5 +1,5 @@
 // Play without VR: the game on the TV with a DualShock 4. The headset start is left out, and the head and both hands come from the pad.
-// Or in VR with a DualShock 4 instead of two Moves: then only the hands come from the pad.
+// Or on the TV with two PS Moves, which needs no camera: move.h. Or in VR with a DualShock 4 instead of two Moves: then only the hands come from the pad.
 // The controls are PadSaber's (MIT, see LICENSE.padsaber), rewritten for the PS4 in controls.h. Scores made this way are not sent to the online leaderboards.
 // SPDX-License-Identifier: GPL-3.0-only
 #include <stdbool.h>
@@ -8,22 +8,26 @@ static void unloaded(void);
 #define ORB_LOADED() loaded()
 #define ORB_UNLOADED() unloaded()
 #include "orbeats_files.h"
-#include "controls.h"
+#include "move.h"
 #include <orbis/Pad.h>
 #include <orbis/UserService.h>
 
 #define CHOICE ORB_CHOSEN "/play-without-vr.txt"     // What the game starts on. It is needed before OrBeats and the profile are there, so it is no option.
+#define TRIED ORB_CHOSEN "/play-without-vr-started.txt"  // 1 from the start without a headset until this mod runs. Still there the next time: it never did.
 enum { TV, PSVR };
 enum { HEAD = 3, LEFT_HAND = 4, RIGHT_HAND = 5 };    // UnityEngine.XR.XRNode
 enum { STARTED = 3, PAUSED = 0, CANCELED = 1, WALLS = 64 };
 
+ORB_CHOICE(with, "On the TV with", 0, "DualShock 4", "PS Move")
 ORB_CHOICE(swing, "Swing", 1, "Soft", "Normal", "Fast")
 ORB_SWITCH(aim, "Aim assist", true)
 ORB_SWITCH(dodge, "Dodge walls", true)
 ORB_NUMBER(wide, "Field of view", 90, 50, 110, 5, 0, "\u00b0")
-ORB_SWITCH(swap, "Swap sticks", false)
+ORB_SWITCH(swap, "Swap left and right", false)
 ORB_SWITCH(rumble, "Vibration", true)
 ORB_SWITCH(padvr, "DualShock in VR", false)
+ORB_SWITCH(records, "Save your records", true)
+ORB_MORE(&padvr, &records)
 
 #define METHODS(X) \
     X(frame, "UnityEngine.Time", "get_frameCount", 0) \
@@ -39,7 +43,12 @@ ORB_SWITCH(padvr, "DualShock in VR", false)
     X(set_fov, "UnityEngine.Camera", "set_fieldOfView", 1) \
     X(aspect, "UnityEngine.Camera", "ResetAspect", 0) \
     X(set_eye, "UnityEngine.Camera", "set_stereoTargetEye", 1) \
-    X(vsync, "UnityEngine.QualitySettings", "set_vSyncCount", 1)
+    X(vsync, "UnityEngine.QualitySettings", "set_vSyncCount", 1) \
+    X(enable, "UnityEngine.Behaviour", "set_enabled", 1) \
+    X(tr_parent, "UnityEngine.Transform", "get_parent", 0) \
+    X(tr_inverse, "UnityEngine.Transform", "InverseTransformPoint_Injected", 2) \
+    X(moves, "UnityEngine.PS4.PS4Input", "MoveGetUsersMoveHandles", 3) \
+    X(which, "PSVRHelper", "XRNodeToPSDeviceIndex", 1)
 #define X(id, cls, name, argc) static BsMethod *m_##id;
 METHODS(X)
 #undef X
@@ -59,12 +68,15 @@ METHODS(X)
     X(pause_objects, "PauseController", "_beatmapObjectManager") \
     X(inside, "SafeAreaRectChecker", "_activeObjectWhenInsideSafeArea") \
     X(outside, "SafeAreaRectChecker", "_activeObjectWhenNotInsideSafeArea") \
+    X(boxes, "GameNoteController", "_bigCuttableBySaberList") \
+    X(can_cut, "BoxCuttableBySaber", "_canBeCut") \
+    X(tv_camera, "SmoothCamera", "_camera") \
     X(settings, "VRCenterAdjust", "_settingsManager") \
     X(room, "SettingsManager", "settings")
 #define X(id, cls, name) static int f_##id;
 FIELDS(X)
 #undef X
-#define CLASSES(X) X(camera, "UnityEngine.Camera") X(note, "GameNoteController") X(link, "BurstSliderGameNoteController") X(wall, "ObstacleController")
+#define CLASSES(X) X(camera, "UnityEngine.Camera") X(note, "GameNoteController") X(link, "BurstSliderGameNoteController") X(wall, "ObstacleController") X(number, "System.Int32")
 #define X(id, cls) static BsClass *k_##id;
 CLASSES(X)
 #undef X
@@ -78,7 +90,8 @@ static float g_stick[2][2], g_soft[2][2], g_step[2], g_yaw, g_pitch, g_shake;  /
 static struct hand g_hand[2];
 static struct v3 g_room;
 static float g_room_turn;
-static void *g_objects, *g_pause, *g_camera;
+static void *g_objects, *g_pause, *g_camera, *g_origin;  // g_origin: what the head and the hands are placed in. Some maps move it.
+static bool g_song;
 
 static bool by_pad(void) { return g_tv || orb_on(&padvr); }  // the hands and the buttons
 
@@ -90,7 +103,7 @@ static bool by_pad(void) { return g_tv || orb_on(&padvr); }  // the hands and th
 enum { STEPS = 4, JUMP = 14, TAKEN = 17, MOVED = 64 };
 static const struct { uint32_t at, sum; } g_known[STEPS] = { { 0x197F780, 0x7AA2F209 }, { 0x197FF60, 0x22866F54 }, { 0x197E000, 0xABB755F2 }, { 0x197EBD0, 0xFC44731D } };
 static uint8_t *g_step_code[STEPS], g_step_old[STEPS][TAKEN];
-static bool g_hooked;
+static bool g_hooked, g_skipped;
 static char g_early[400];  // OrBeats is not there yet to write the log.
 static void say(const char *line) { if (orb) orb_log(line); else snprintf(g_early + strlen(g_early), sizeof(g_early) - strlen(g_early), "%s%s", g_early[0] ? "; " : "", line); }
 
@@ -112,6 +125,7 @@ static bool start_tv(void *manager) {
     if (!next) { say("the next scene is missing, the game starts the normal way"); return false; }
     BS_FIELD(int, manager, 0x30) = STARTED;
     g_tv = true;
+    if (!orb) bs_write_text(TRIED, "1\n");
     say("playing without VR");
     ((void (*)(void *, void *))BS_FIELD(void *, next, 0x18))(BS_FIELD(void *, next, 0x40), BS_FIELD(void *, next, 0x28));
     return true;
@@ -170,6 +184,10 @@ static void early(uint8_t *text, size_t size) {
     void *hook[STEPS] = { hk_init, hk_setup, hk_dialog, hk_again }, **original[STEPS] = { (void **)&o_init, (void **)&o_setup, (void **)&o_dialog, (void **)&o_again }, *room = NULL;
     char chosen[16];
     if (bs_read_text(CHOICE, chosen, sizeof(chosen))) g_start = chosen[0] == 'P' ? PSVR : TV;
+    if (g_start == TV && bs_read_text(TRIED, chosen, sizeof(chosen)) && chosen[0] == '1') {
+        // Without the rest of the mod nothing could be controlled on the TV. So the headset gets its turn, once.
+        g_start = PSVR, g_skipped = true, bs_write_text(TRIED, "0\n"), say("the last start on the TV did not get as far as the menu, this one is for the headset");
+    }
     g_no_window = g_start == TV;
     for (int i = 0; i < STEPS; i++) if (g_known[i].at + 128 > size || sum_of(text + g_known[i].at) != g_known[i].sum) { say("the start of the game looks different. Is novr.prx installed as well? Then remove one of the two"); return; }
     if (sceKernelMmap(0, 0x4000, 7, 0x1000 | 0x2, -1, 0, &room) < 0 || !room) { say("no memory for the hooks"); return; }
@@ -237,7 +255,118 @@ static void shake(int left, int right) {
     if (g_handle >= 0) scePadSetVibration(g_handle, &v);
 }
 
-static void note_and_walls(bool song, float to[2]) {
+// ---------------------------------------------------------------- two Moves on the TV
+
+// By name when it is there: the game loads this library, maybe later than this mod.
+static int (*p_latest)(int handle, struct mv_sample *out);
+static int (*p_recent)(int handle, int64_t since, struct mv_sample *out, int *count);
+static int (*p_shake)(int handle, uint8_t power);
+static int (*p_open)(int user, int type, int index);
+static struct device {
+    struct mv_state s;
+    int handle, lost;      // lost: frames without an answer
+    bool on;
+    uint32_t buttons, was;
+    float trigger, shift[2], shake;
+} g_move[2] = { { .handle = -1 }, { .handle = -1 } };  // left, right
+
+static bool move_library(void) {
+    static OrbisKernelModule handles[256];
+    size_t count = 0;
+    if (p_latest) return true;
+    if (sceKernelGetModuleList(handles, 256, &count) < 0 || count > 256) return false;
+    for (size_t i = 0; i < count; i++) {
+        OrbisKernelModuleInfo info = { .size = sizeof(info) };
+        if (sceKernelGetModuleInfo(handles[i], &info) != 0 || strncmp(info.name, "libSceMove.", 11)) continue;
+        sceKernelDlsym(handles[i], "sceMoveReadStateRecent", (void **)&p_recent), sceKernelDlsym(handles[i], "sceMoveSetVibration", (void **)&p_shake), sceKernelDlsym(handles[i], "sceMoveOpen", (void **)&p_open);
+        return sceKernelDlsym(handles[i], "sceMoveReadStateLatest", (void **)&p_latest) == 0 && p_latest;
+    }
+    return false;
+}
+
+// The game's engine has the Moves open already. If it has not, they are opened here, once.
+static void find_moves(void) {
+    enum { PLAYERS = 4 };
+    static bool opened[2];
+    void *list[2];
+    for (int i = 0; i < 2; i++) {
+        if (!(list[i] = il2cpp_array_new(k_number, PLAYERS))) return;
+        for (int k = 0; k < PLAYERS; k++) BS_FIELD(int, list[i], 0x20 + 4 * k) = -1;
+    }
+    BS_CODE(m_moves, int, int, void *, void *)(PLAYERS, list[0], list[1], m_moves);
+    for (int side = 0; side < 2; side++) {
+        struct device *d = &g_move[side];
+        if (d->on) continue;
+        int index = BS_CODE(m_which, int, int)(side == NV_LEFT ? LEFT_HAND : RIGHT_HAND, m_which), user;  // as the game does it in VR
+        if (index != 0 && index != 1) index = side == NV_LEFT;
+        struct mv_sample now;
+        int found = -1;
+        for (int k = 0; k < PLAYERS && found < 0; k++) {
+            int handle = BS_FIELD(int, list[index], 0x20 + 4 * k);
+            if (handle >= 0 && p_latest(handle, &now) == 0) found = handle;
+        }
+        if (found < 0 && d->handle < 0 && !opened[side] && BS_FIELD(int, list[index], 0x20) < 0 && p_open && sceUserServiceGetInitialUser(&user) == 0) {
+            opened[side] = true;
+            found = p_open(user, 0, index);
+            bs_log("%s Move opened here: %#x", side == NV_LEFT ? "left" : "right", found);
+        }
+        if (found >= 0) d->handle = found;
+    }
+}
+
+static void move_shake(struct device *d, float power) { if (p_shake && d->handle >= 0) p_shake(d->handle, power > 0 ? (uint8_t)(70 + 185 * nv_clamp(power, 0, 1)) : 0); }
+
+static void read_moves(float dt) {
+    static bool told;
+    const bool wanted = g_tv && with.now == 1;
+    if (wanted && !move_library()) { if (!told) bs_log("the PS4's library for the Move is not there yet"); told = true; }
+    if (wanted && p_latest && g_frame % 60 == 0 && !(g_move[0].on && g_move[1].on)) find_moves();
+    for (int side = 0; side < 2; side++) {
+        struct device *d = &g_move[side];
+        const char *name = side == NV_LEFT ? "left" : "right";
+        d->was = d->buttons;
+        if (d->shake > 0 && (d->shake -= dt) <= 0) move_shake(d, 0);
+        if (!wanted || !p_latest || d->handle < 0) { d->on = false, d->buttons = 0, d->trigger = 0; continue; }
+        static struct mv_sample in[64];  // All since the last frame: a quick swing is over in a few of them.
+        struct mv_sample last;
+        int count = 0;
+        if (p_latest(d->handle, &last) != 0) {
+            d->buttons = 0, d->trigger = 0;
+            if (d->on && ++d->lost > 30) d->on = false, bs_log("%s Move lost", name);
+            continue;
+        }
+        if (!d->s.begun || !p_recent || p_recent(d->handle, d->s.time, in, &count) != 0 || count < 0 || count > 64) count = 0;
+        const bool newest_first = count > 1 && in[0].time > in[count - 1].time;
+        for (int i = 0; i < count; i++) mv_feed(&d->s, &in[newest_first ? count - 1 - i : i]);
+        mv_feed(&d->s, &last);
+        d->lost = 0;
+        if (!d->on) bs_log("%s Move found, handle %#x, %d samples. Pull %.2f %.2f %.2f, turning %.2f %.2f %.2f", name, d->handle, count, last.accel[0], last.accel[1], last.accel[2], last.gyro[0], last.gyro[1], last.gyro[2]);
+        d->on = d->s.begun;
+        d->buttons = last.buttons & MV_TAKEN ? 0 : last.buttons;
+        d->trigger = last.buttons & MV_TAKEN ? 0 : nv_clamp(last.trigger / 255.0f, 0, 1);
+        if (d->buttons & ~d->was & MV_MOVE) {
+            struct v3 f = mv_ahead(&d->s);
+            bool done = mv_center(&d->s);
+            bs_log("%s Move %s: it pointed %.2f %.2f %.2f, pull %.2f %.2f %.2f, %d samples in this frame, at rest it turns %.4f %.4f %.4f", name, done ? "set to ahead" : "points up or down", f.x, f.y, f.z, last.accel[0], last.accel[1], last.accel[2], count, d->s.bias.x, d->s.bias.y, d->s.bias.z);
+        }
+    }
+}
+static struct device *move_of(int side) { return &g_move[side ^ orb_on(&swap)]; }
+static bool any_move(uint32_t button, bool fresh) { for (int i = 0; i < 2; i++) if (g_move[i].buttons & button && !(fresh && g_move[i].was & button)) return true; return false; }
+
+// From the world to where the hands are reckoned: a map may have carried the player away.
+static struct v3 seen_from_player(struct v3 p) {
+    if (!bs_alive(g_origin)) return p;
+    struct v3 at;
+    CALL(tr_inverse, void, (void *, const struct v3 *, struct v3 *), g_origin, &p, &at);
+    return g_frame - g_room_frame <= 2 ? nv_room(g_room, g_room_turn, at) : at;
+}
+static bool can_be_cut(void *note) {  // Not the ones a map has for decoration.
+    void *boxes = BS_FIELD(void *, note, f_boxes), *box = boxes && BS_FIELD(uintptr_t, boxes, 0x18) ? BS_FIELD(void *, boxes, 0x20) : NULL;
+    return !box || BS_FIELD(bool, box, f_can_cut);
+}
+
+static void note_and_walls(bool song, float dt, float to[2]) {
     struct v3 next[2] = { { 0, 0, 1e9f }, { 0, 0, 1e9f } };
     struct wall walls[WALLS];
     int count = 0;
@@ -249,25 +378,42 @@ static void note_and_walls(bool song, float to[2]) {
         if (orb_on(&aim) && (k == k_note || k == k_link)) {
             void *data = BS_FIELD(void *, obj, f_note_data), *tr = BS_FIELD(void *, obj, f_note_tr);
             int color = data ? BS_FIELD(int, data, f_color) : -1;
-            if ((unsigned)color > 1 || !bs_alive(tr)) continue;
+            if ((unsigned)color > 1 || !bs_alive(tr) || (k == k_note && !can_be_cut(obj))) continue;
             struct v3 p;
             CALL(tr_pos, void, (void *, struct v3 *), tr, &p);
+            p = seen_from_player(p);
             if (p.z > 0.4f && p.z < NV_AIM_RANGE && p.z < next[color].z) next[color] = p;
         } else if (g_tv && orb_on(&dodge) && k == k_wall && count < WALLS && !BS_FIELD(bool, obj, f_passed)) {
             const float *b = &BS_FIELD(float, obj, f_bounds);  // the middle, then half the size, before the wall is turned and moved
+            if (b[3] == 0 && b[4] == 0 && b[5] == 0) continue;  // for decoration: nobody can touch it
             void *tr = CALL(comp_tr, void *, (void *), obj);
             struct wall w = { { 1e9f, 1e9f, 1e9f }, { -1e9f, -1e9f, -1e9f } };
             for (int c = 0; c < 8; c++) {
                 struct v3 at = { b[0] + (c & 1 ? b[3] : -b[3]), b[1] + (c & 2 ? b[4] : -b[4]), b[2] + (c & 4 ? b[5] : -b[5]) }, p;
                 CALL(tr_point, void, (void *, const struct v3 *, struct v3 *), tr, &at, &p);
+                p = seen_from_player(p);
                 w.min = (struct v3){ fminf(w.min.x, p.x), fminf(w.min.y, p.y), fminf(w.min.z, p.z) };
                 w.max = (struct v3){ fmaxf(w.max.x, p.x), fmaxf(w.max.y, p.y), fmaxf(w.max.z, p.z) };
             }
             if (w.min.z <= NV_AHEAD && w.max.z >= -0.3f) walls[count++] = w;
         }
     }
-    for (int i = 0; i < 2 && song; i++) if (next[i].z < 1e8f) nv_aim(&g_hand[i], g_soft[i], next[i], swing.now);
+    for (int i = 0; i < 2; i++) {
+        const bool seen = song && next[i].z < 1e8f;
+        if (move_of(i)->on) mv_reach(move_of(i)->shift, i, seen ? &next[i] : NULL, dt); else if (seen) nv_aim(&g_hand[i], g_soft[i], next[i], swing.now);
+    }
     nv_dodge(walls, count, g_step, held(ORBIS_PAD_BUTTON_CIRCLE), to);
+}
+
+// In the menu the view follows a Move that points past its edge: nobody has a stick then. Degrees per second.
+static float look_along(void) {
+    static int used = NV_RIGHT;
+    for (int i = 0; i < 2; i++) if (move_of(i)->trigger > 0.5f) used = i;
+    if (!move_of(used)->on) used = !used;
+    if (!move_of(used)->on) return 0;
+    struct v3 f = mv_ahead(&move_of(used)->s);
+    float beside = atan2f(f.x, f.z) / NV_RAD - g_yaw, past = fabsf(beside) - 40;
+    return past <= 0 || past > 60 || fabsf(f.y) > 0.7f ? 0 : copysignf(fminf(past * 3, 60), beside);  // Not for one that hangs down or lies beside the player.
 }
 
 // Once per frame, whoever asks first.
@@ -278,6 +424,7 @@ static void tick(void) {
     g_frame = frame;
     float dt = nv_clamp(GET(delta, float), 0, 0.1f);
     read_pad();
+    read_moves(dt);
     if (g_shake > 0 && (g_shake -= dt) <= 0) shake(0, 0);
 
     // Solo levels have a pause controller, multiplayer does not. The head check alone is not enough: Noodle Extensions leaves it out in some levels.
@@ -288,10 +435,11 @@ static void tick(void) {
 
     if (song != was_song) bs_log(song ? "song: the sticks move the sabers" : "menu: the right stick moves the view");
     if (song != was_song || pressed(ORBIS_PAD_BUTTON_L3 | ORBIS_PAD_BUTTON_R3)) g_yaw = g_pitch = 0;
-    was_song = song;
+    was_song = g_song = song;
     const float *look = g_stick[NV_RIGHT];
     float x = (90.0f * (!!held(ORBIS_PAD_BUTTON_RIGHT) - !!held(ORBIS_PAD_BUTTON_LEFT)) + (song ? 0 : 110 * look[0])) * dt;
     float y = (90.0f * (!!held(ORBIS_PAD_BUTTON_UP) - !!held(ORBIS_PAD_BUTTON_DOWN)) + (song ? 0 : 110 * look[1])) * dt;
+    if (!song) x += look_along() * dt;
     g_yaw = nv_clamp(g_yaw + x, song ? -60 : -120, song ? 60 : 120);
     g_pitch = nv_clamp(g_pitch - y, song ? -40 : -80, song ? 40 : 80);
     if (song && pressed(ORBIS_PAD_BUTTON_TRIANGLE)) swing.now = (swing.now + 1) % 3;
@@ -303,7 +451,7 @@ static void tick(void) {
         g_hand[i] = nv_hand(i, g_soft[i], g_step, swing.now);
         if (!g_tv) g_hand[i].p.z += nv_clamp(g_head.z, -1.5f, 1.5f);
     }
-    note_and_walls(song, to);
+    note_and_walls(song, dt, to);
     if (!g_tv) {  // the player dodges, and points with the head in the menu
         if (song) return;
         g_hand[NV_LEFT] = (struct hand){ { g_head.x - 0.25f, g_head.y - 0.6f, g_head.z }, 0, 80 };
@@ -321,6 +469,7 @@ static void tick(void) {
         g_hand[NV_RIGHT].p = (struct v3){ 0.25f, NV_HEAD - 0.4f, 0.35f };
         nv_look((struct v3){ a.x * 8 - 0.25f, a.y * 8 + 0.4f, a.z * 8 - 0.35f }, &g_hand[NV_RIGHT].pitch, &g_hand[NV_RIGHT].yaw);
     }
+    for (int i = 0; i < 2; i++) if (move_of(i)->on) g_hand[i].p = mv_hand(i, mv_ahead(&move_of(i)->s), move_of(i)->shift, g_step);
 }
 
 static void pose_of(int node, struct v3 *p, struct q4 *q) {
@@ -328,7 +477,8 @@ static void pose_of(int node, struct v3 *p, struct q4 *q) {
     if (node == LEFT_HAND || node == RIGHT_HAND) {
         const struct hand *h = &g_hand[node == RIGHT_HAND];
         *p = h->p;
-        *q = nv_turn(h->pitch, h->yaw);
+        const struct device *d = move_of(node == RIGHT_HAND);
+        *q = d->on ? d->s.q : nv_turn(h->pitch, h->yaw);
     } else {
         *p = (struct v3){ g_step[0], NV_HEAD + g_step[1], 0 };
         *q = nv_turn(g_pitch, g_yaw);
@@ -370,6 +520,8 @@ static bool hk_offset(void *helper, void *offset, int *node, void *pose, BsMetho
 static float hk_trigger(void *self, int node, BsMethod *method) {
     if (!by_pad()) return o_trigger(self, node, method);
     tick();
+    if ((node == LEFT_HAND || node == RIGHT_HAND) && move_of(node == RIGHT_HAND)->trigger > 0.05f) return move_of(node == RIGHT_HAND)->trigger;
+    if (node == LEFT_HAND) return g_song ? g_pad.analogButtons.l2 / 255.0f : 0;  // In the menu it would take the laser to the left hand.
     return node != RIGHT_HAND ? 0 : held(ORBIS_PAD_BUTTON_CROSS) ? 1 : g_pad.analogButtons.r2 / 255.0f;
 }
 static struct v2 scroll(void) { tick(); return (struct v2){ g_stick[NV_LEFT][0], g_stick[NV_LEFT][1] }; }
@@ -378,16 +530,18 @@ static struct v2 hk_any(void *self, BsMethod *method) { return by_pad() ? scroll
 static bool hk_menu(void *self, BsMethod *method) {
     if (!by_pad()) return o_menu(self, method);
     tick();
-    return held(ORBIS_PAD_BUTTON_OPTIONS);
+    return held(ORBIS_PAD_BUTTON_OPTIONS) || any_move(MV_START, false);
 }
 static bool hk_menu_down(void *self, BsMethod *method) {
     if (!by_pad()) return o_menu_down(self, method);
     tick();
-    return pressed(ORBIS_PAD_BUTTON_OPTIONS);
+    return pressed(ORBIS_PAD_BUTTON_OPTIONS) || any_move(MV_START, true);
 }
 static void hk_haptic(void *self, int node, float duration, float strength, float frequency, BsMethod *method) {
     if (!by_pad()) { o_haptic(self, node, duration, strength, frequency, method); return; }
     if (!orb_on(&rumble)) return;
+    struct device *d = move_of(node != LEFT_HAND);
+    if (d->on) { move_shake(d, strength), d->shake = nv_clamp(duration, 0.02f, 0.5f); return; }
     int power = (int)(255 * nv_clamp(strength, 0, 1));
     bool left = (node == LEFT_HAND) != orb_on(&swap);
     shake(left ? power : 0, left ? 0 : power);
@@ -411,6 +565,7 @@ static void hk_head(void *self, BsMethod *method) {  // TrackedPoseDriver, on th
     static void *driver;
     struct v3 p;
     struct q4 q;
+    g_origin = CALL(tr_parent, void *, (void *), CALL(comp_tr, void *, (void *), self)), BS_KEEP(g_origin);
     pose_of(HEAD, &p, &q);
     CALL(tr_set_local, void, (void *, const struct v3 *, const struct q4 *), CALL(comp_tr, void *, (void *), self), &p, &q);
     if (driver != self || !bs_alive(g_camera)) {
@@ -446,7 +601,7 @@ static void hk_pause(void *self, BsMethod *method) {
     o_pause(self, method);
 }
 static void hk_lost(void *self, BsMethod *method) {  // a Move went off: the game would pause the song
-    if (!orb_on(&padvr)) o_lost(self, method);
+    if (!by_pad()) o_lost(self, method);
 }
 // The health warning and a few questions can only be answered while the head looks straight at them. No use on a TV.
 static void hk_look(void *self, BsMethod *method) {
@@ -464,6 +619,19 @@ static void hk_score(void *self, void *score, BsMethod *method) {
     if (by_pad()) bs_log("the score is not sent to the leaderboards"); else o_score(self, score, method);
 }
 
+static void (*o_record)(void *, void *, void *, void *, void *, void *, BsMethod *);
+static void hk_record(void *key, void *player, void *stats, void *results, void *beatmap, void *boards, BsMethod *method) {  // the player's own records on this PS4
+    if (by_pad() && !orb_on(&records)) bs_log("the record is not saved"); else o_record(key, player, stats, results, beatmap, boards, method);
+}
+// The camera of TV Camera. Here the TV already has the player's view, and a second picture would lie over it.
+static void (*o_tv_camera)(void *, BsMethod *);
+static void hk_tv_camera(void *self, BsMethod *method) {
+    if (!g_tv) { o_tv_camera(self, method); return; }
+    void *camera = BS_FIELD(void *, self, f_tv_camera);
+    if (bs_alive(camera)) CALL(enable, void, (void *, bool), camera, false);
+    CALL(enable, void, (void *, bool), self, false);
+}
+
 // ---------------------------------------------------------------- start
 
 static void start_value(char *out, size_t size) { snprintf(out, size, g_next == TV ? "TV" : "PSVR"); }
@@ -474,7 +642,7 @@ ORB_DEFAULTS(defaults)
 
 static bool start(void) {
     if (g_early[0]) orb_log(g_early);
-    g_next = g_start;
+    g_next = g_skipped ? TV : g_start;
     if (!g_hooked) return true;  // Said above. Without the start, the rest would do nothing.
     strcpy(bsmod_settings_v3.mark, BS_SETTINGS_MARK);
     if (!bs_runtime_ready()) return false;
@@ -487,7 +655,7 @@ static bool start(void) {
 #define X(id, cls) if (!(k_##id = bs_class(cls))) return false;
     CLASSES(X)
 #undef X
-    return bs_hook("PSVRHelper", "GetNodePose", 4, (void *)hk_pose, (void **)&o_pose) &&
+    const bool on = bs_hook("PSVRHelper", "GetNodePose", 4, (void *)hk_pose, (void **)&o_pose) &&
         bs_hook("VRController", "TryGetControllerOffset", 4, (void *)hk_offset, (void **)&o_offset) &&
         bs_hook("PSVRHelper", "GetTriggerValue", 1, (void *)hk_trigger, (void **)&o_trigger) &&
         bs_hook("PSVRHelper", "GetThumbstickValue", 1, (void *)hk_thumb, (void **)&o_thumb) &&
@@ -502,6 +670,10 @@ static bool start(void) {
         bs_hook("SafeAreaRectChecker", "Update", 0, (void *)hk_look, (void **)&o_look) &&
         bs_hook("PSVRHelper", "HandleMoveDeviceDidDisconnectEvent", 0, (void *)hk_lost, (void **)&o_lost) &&
         bs_hook("SettingsApplicatorSO", "ApplyGraphicSettings", 2, (void *)hk_graphics, (void **)&o_graphics) &&
-        bs_hook("LeaderboardScoreUploader", "AddScore", 1, (void *)hk_score, (void **)&o_score);
+        bs_hook("LeaderboardScoreUploader", "AddScore", 1, (void *)hk_score, (void **)&o_score) &&
+        bs_hook("LevelCompletionResultsHelper", "ProcessScore", 6, (void *)hk_record, (void **)&o_record) &&
+        bs_hook("SmoothCamera", "OnEnable", 0, (void *)hk_tv_camera, (void **)&o_tv_camera);
+    if (on && g_tv) bs_write_text(TRIED, "0\n");
+    return on;
 }
-ORB_MOD("Play without VR", start, &swing, &aim, &dodge, &wide.option, &swap, &rumble, &padvr)
+ORB_MOD("Play without VR", start, &with, &swing, &aim, &dodge, &wide.option, &swap, &rumble)

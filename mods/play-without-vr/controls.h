@@ -114,3 +114,8 @@ static inline void nv_unroom(struct v3 room, float turn, struct v3 *p, struct q4
     struct q4 t = nv_turn(0, -turn), a = *q;
     *q = (struct q4){ t.w * a.x + t.y * a.z, t.w * a.y + t.y * a.w, t.w * a.z - t.y * a.x, t.w * a.w - t.y * a.y };
 }
+// And puts it back, for a place.
+static inline struct v3 nv_room(struct v3 room, float turn, struct v3 p) {
+    float s = sinf(turn * NV_RAD), c = cosf(turn * NV_RAD);
+    return (struct v3){ c * p.x + s * p.z + room.x, p.y + room.y, c * p.z - s * p.x + room.z };
+}
