@@ -380,6 +380,23 @@
       "picture": "pictures/performance.png"
     },
     {
+      "id": "play-without-vr",
+      "name": "Play without VR",
+      "author": "HyperNfs, after PadSaber by lastman2211",
+      "version": "1.0.0",
+      "description": "Plays Beat Saber on the TV with a DualShock 4: no headset, no PS Move, no camera. The sticks move the sabers, with aim assist, and walls are dodged for you; both can be turned off. Or play in VR with a DualShock 4 instead of two Moves. On the Mods page you choose where the game starts, TV or PSVR, and how the sticks feel. Scores made this way are not sent to the leaderboards.",
+      "warning": "While this is installed, Beat Saber starts on the TV and not in the headset. Choose PSVR under Start on, or remove it, to play in VR again. Remove the separate plugin novr.prx if you have it.",
+      "license": "GPL-3.0-only, with parts under MIT",
+      "origin": "https://github.com/lastman2211/PadSaber",
+      "orbeats": "0.25.0",
+      "game": "CUSA12878 2.04",
+      "options": true,
+      "file": "dist/play-without-vr-1.0.0.prx",
+      "bytes": 72272,
+      "sha256": "b350d7413c2ee387731575d783dcbcd231f609975a4529210884ecae0cd12b73",
+      "picture": "pictures/play-without-vr.png"
+    },
+    {
       "id": "playlist-manager",
       "name": "PlaylistManager",
       "author": "Metalit / OrBeats",

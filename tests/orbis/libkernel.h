@@ -73,6 +73,7 @@ static inline int sceKernelMmap(void *at, size_t n, int protection, int flags, i
     mapped += (long)n;
     return 0;
 }
+__attribute__((unused)) static int sceKernelMprotect(const void *at, size_t n, int protection) { return (void)at, (void)n, (void)protection, 0; }
 static inline int sceKernelMunmap(void *at, size_t n) { return mapped -= (long)n, munmap(at, n); }
 static inline int sceKernelDlsym(int module, const char *name, void **out) {
     void *at = module_symbol ? module_symbol(module, name) : NULL;
