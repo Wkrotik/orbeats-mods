@@ -21,6 +21,7 @@ draw(f'<path d="M126 256h230M306 200l56 56-56 56" {LINE} stroke="{INK}"/><path d
 SHAPES = {
     "beat-together": f'<circle cx="176" cy="196" r="42" fill="{RED}"/><circle cx="336" cy="196" r="42" fill="{BLUE}"/><path d="M118 350a58 58 0 0 1 116 0M278 350a58 58 0 0 1 116 0" {LINE} stroke="{INK}"/><path d="M226 130h60" {LINE} stroke="{DIM}"/>',
     "steady-frame-rate": f'<path d="M116 256h70l36-92 60 184 36-92h78" {LINE} stroke="{BLUE}"/><path d="M116 392h280" {LINE} stroke="{INK}"/><path d="M116 120h280" {LINE} stroke="{DIM}"/>',
+    "play-without-vr": f'<rect x="112" y="126" width="288" height="200" rx="28" {LINE} stroke="{INK}"/><path d="M200 394h112" {LINE} stroke="{DIM}"/><path d="M184 276l44-92" {LINE} stroke="{RED}"/><path d="M328 276l-44-92" {LINE} stroke="{BLUE}"/>',
     "cover-expander": f'<rect x="126" y="126" width="260" height="260" rx="34" {LINE} stroke="{INK}"/><path d="M206 306L306 206M250 196h66v66M262 316h-66v-66" {LINE} stroke="{BLUE}"/>',
     "custom-sounds": f'<path d="M136 216h54l72-62v204l-72-62h-54z" fill="{INK}"/><path d="M308 206a70 70 0 0 1 0 100" {LINE} stroke="{BLUE}"/><path d="M346 166a126 126 0 0 1 0 180" {LINE} stroke="{RED}"/>',
     "slice-details": f'<rect x="146" y="146" width="220" height="220" rx="48" {LINE} stroke="{RED}"/><path d="M206 196h100l-50 50z" fill="{INK}"/><path d="M290 112L262 400" {LINE} stroke="{BLUE}"/>',

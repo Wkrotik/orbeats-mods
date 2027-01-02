@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-NEEDS_GAME = {"beat-together", "steady-frame-rate", "cover-expander", "custom-sounds", "slice-details", "song-chart-visualizer", "anti-vertigo", "clock", "quick-restart", "nightcore", "hide-packs", "score-percentage", "playlist-manager", "better-song-list", "smoothed-controller", "hit-score-visualizer", "recently-played", "songcore", "mod-settings", "custom-models", "hitsound-tweaqs", "practice-tweaqs", "bomb-qolorer", "developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "counters", "trick-saber", "unicode", "song-downloader"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
+NEEDS_GAME = {"beat-together", "steady-frame-rate", "cover-expander", "custom-sounds", "slice-details", "song-chart-visualizer", "anti-vertigo", "clock", "quick-restart", "nightcore", "hide-packs", "score-percentage", "playlist-manager", "better-song-list", "smoothed-controller", "hit-score-visualizer", "recently-played", "songcore", "mod-settings", "custom-models", "hitsound-tweaqs", "practice-tweaqs", "bomb-qolorer", "developer-tools", "replays", "tv-camera", "leaderboards", "saber-offset", "intro-skip", "counters", "trick-saber", "unicode", "song-downloader", "play-without-vr"}  # Their hooks read the game's objects. Their own tests are in tests/ or in OrBeats' simulated game; here they are only started and stopped.
 MAP_MODS = {"noodle-extensions", "chroma", "mapping-extensions"}  # These find the game's functions themselves, so they are started on their own.
 PLUGIN = Path(os.environ.get("ORBEATS", ROOT.parent / "Orbeats")) / "plugin"
 
@@ -77,6 +77,7 @@ UNKEPT = {
     "developer-tools": {"g_hand": "a handle for each"},
     "intro-skip": {"k_map": "a class", "k_note": "a class", "first": "only compared", "second": "only compared"},
     "leaderboards": {"g_view": "a handle of its own", "made": "a handle for each"},
+    "play-without-vr": {"driver": "only compared"},
     "playlist-manager": {"g_list": "a handle for each pack", "before": "only compared"},
     "quick-restart": {"k_helper": "a class"},
     "recently-played": {"g_hidden": "only compared", "wide": "only compared"},
